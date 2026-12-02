@@ -13,7 +13,7 @@ import { supabase } from "../supabaseClient";
 import type { Client, Lead, SalesRevenueEvent, SalesTask, Stage } from "../types";
 import { connectGoogleCalendar, deleteGoogleCalendarEvent, ensureGoogleCalendarConnection, googleCalendarConfigured, googleCalendarConnected, listGoogleCalendarEvents, updateGoogleCalendarEvent, type GoogleEvent } from "../calendarGoogle";
 import { defaultAudience } from "../salesKpi";
-import { APPOINTMENT_DURATION, APPOINTMENT_LABELS, APPOINTMENT_SHORT_LABELS, CLOSING_WON_LABEL, CONFIRMATION_LABEL, CONFIRMATION_MINUTES, GIOVANNI_ID, appointmentSubject, bookConfirmationCall, canReopenSettingForReschedule, createAppointment, deleteAppointment, isAppointmentClosed, isGiovanniSetting, isOwnerManagedDiscovery, outcomeKey, recordAppointmentOutcome, retryAppointmentSync, updateAppointment, usesOwnerDiscoveryCalendar, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
+import { APPOINTMENT_DURATION, APPOINTMENT_LABELS, APPOINTMENT_SHORT_LABELS, CLOSING_WON_LABEL, CONFIRMATION_LABEL, CONFIRMATION_MINUTES, GIOVANNI_ID, appointmentSubject, bookConfirmationCall, canReopenSettingForReschedule, confirmationBookingClosingId, createAppointment, deleteAppointment, isAppointmentClosed, isGiovanniSetting, isOwnerManagedDiscovery, outcomeKey, recordAppointmentOutcome, retryAppointmentSync, updateAppointment, usesOwnerDiscoveryCalendar, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
 
 const formatDateTime = (iso: string) => new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Rome" }).format(new Date(iso));
 const monday = (value: Date) => { const date = new Date(value); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - ((date.getDay() + 6) % 7)); return date; };
@@ -307,12 +307,14 @@ export default function Calendar({ client, meName, userId, admin = false, header
   }
 
   function openConfirmationCall() {
-    if (busy || selected?.kind !== "crm" || selected.task.appointment_type !== "demo") return;
+    if (busy || selected?.kind !== "crm") return;
     const { task } = selected;
+    const closingId = confirmationBookingClosingId(task);
+    if (!closingId) return;
     const earliest = Math.max(eventEnd(task).getTime(), Date.now() + 60_000);
     const start = new Date(Math.ceil(earliest / 1_800_000) * 1_800_000);
     setSelected(null);
-    openCreate(undefined, { type: "demo", title: appointmentSubject(task), startsAt: start, confirmationClosingId: task.id });
+    openCreate(undefined, { type: "demo", title: appointmentSubject(task), startsAt: start, confirmationClosingId: closingId });
   }
 
   const calendarTasks = tasks.filter(task => task.appointment_status !== "cancelled" && (task.appointment_type || task.confirmation_for || !task.completed_at));
@@ -573,8 +575,10 @@ function EventDetailsModal({
           (!task.lead_id || (selected.kind === "crm" && selected.lead)) &&
           <button className="btn primary" type="button" disabled={busy} onClick={onBookClosing}>Prenota closing</button>}
 
-        {task?.appointment_type === "demo" && ["held", "scheduled", "rescheduled"].includes(task.appointment_status || "") &&
-          <button className="btn calendar-confirmation-action" type="button" disabled={busy} onClick={onBookConfirmation}>Prenota call di conferma</button>}
+        {task && confirmationBookingClosingId(task) &&
+          <button className="btn calendar-confirmation-action" type="button" disabled={busy} onClick={onBookConfirmation}>
+            {task.confirmation_for ? "Prenota nuova conferma" : "Prenota call di conferma"}
+          </button>}
 
         {canReschedule && <div className="calendar-reschedule-action">
           {reopenSetting && <p>Il rinvio corregge anche l’esito precedente.</p>}

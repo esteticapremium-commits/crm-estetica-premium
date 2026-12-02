@@ -83,6 +83,15 @@ test('un setting risposto si può riaprire e spostare sullo stesso evento Google
   assert.equal(requests.length,1);
 });
 
+test('una nuova conferma si prenota a partire dalla conferma svolta e resta collegata alla closing', () => {
+  const { confirmationBookingClosingId } = module('src/appointments.ts');
+  const task = { id: 'prima-conferma', confirmation_for: 'closing', appointment_type: null, appointment_status: 'held' };
+  assert.equal(confirmationBookingClosingId(task), 'closing');
+  assert.equal(confirmationBookingClosingId({ ...task, appointment_status: 'scheduled' }), undefined);
+  assert.equal(confirmationBookingClosingId({ ...task, appointment_status: 'no_show' }), undefined);
+  assert.equal(confirmationBookingClosingId({ id: 'closing', appointment_type: 'demo', appointment_status: 'held' }), 'closing');
+});
+
 test('la conferma riusa il collegamento alla closing e si sincronizza come evento di 30 minuti', async () => {
   const writes=[];
   const updates={eq(){return this;},select(){return this;},async single(){return {};}};

@@ -67,6 +67,12 @@ export const APPOINTMENT_SHORT_LABELS: Record<AppointmentType, string> = {
 export const CLOSING_WON_LABEL = "CHIUSO";
 export const CONFIRMATION_LABEL = "Call di conferma";
 export const CONFIRMATION_MINUTES = 30;
+
+export function confirmationBookingClosingId(task: Pick<SalesTask, "id" | "confirmation_for" | "appointment_type" | "appointment_status">) {
+  if (task.confirmation_for) return task.appointment_status === "held" ? task.confirmation_for : undefined;
+  if (task.appointment_type === "demo" && ["held", "scheduled", "rescheduled"].includes(task.appointment_status || "")) return task.id;
+}
+
 const titleLabels = [...Object.values(APPOINTMENT_LABELS), CONFIRMATION_LABEL, "Discovery telefonica", "Demo video", "Appuntamento"].join("|");
 const titleLabelPattern = new RegExp(`^(?:${titleLabels})\\s*—\\s*|\\s*—\\s*(?:${titleLabels})$`, "g");
 const channelFor = (type: AppointmentType) => (type === "discovery" ? "phone" : "video_call");
