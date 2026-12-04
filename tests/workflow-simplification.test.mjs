@@ -5,6 +5,28 @@ import vm from 'node:vm';
 import ts from 'typescript';
 function module(path, deps={}) { const exports={}; vm.runInNewContext(ts.transpileModule(readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports,require:name=>deps[name],Date,Map,Set}); return exports; }
 const notes=module('src/leadNotes.ts',{'./async':{withTimeout:async p=>p}});
+
+test('lo storico mostra la risposta email con tutti i paragrafi in una sola voce', () => {
+  const body = 'Buongiorno,\n\nmi può spiegare come funziona?\n\n---\n\nGrazie';
+  const history = `01/12/2026 20:31 — Risposta Instantly del 01/12/2026 alle 09:08\n\n${body}`;
+  const entries = notes.splitNoteHistory(history.replace(/\n/g, '\r\n'));
+  assert.equal(entries.length, 1);
+  assert.equal(notes.instantlyHistoryNote(entries[0]).text, body);
+  assert.equal(notes.instantlyHistoryNote(entries[0]).at, '01/12/2026 09:08');
+});
+
+test('lo storico raggruppa ciascuna risposta anche quando è affiancata a note e altre email', () => {
+  const quick = '04/12/2026 16:00 — Richiamare';
+  const reply = '03/12/2026 12:00 — Risposta Instantly\n\nPrima riga\n\nSeconda riga';
+  const preview = '04/12/2026 17:00 — Anteprima Instantly · testo integrale non disponibile\n\nMi interessa…';
+  const entries = notes.splitNoteHistory(`${quick}${notes.NOTE_SEPARATOR}${reply}\n\n${preview}`);
+  assert.deepEqual(Array.from(entries), [quick, reply, preview]);
+  assert.equal(notes.instantlyHistoryNote(entries[0]), null);
+  assert.equal(notes.instantlyHistoryNote(entries[1]).text, 'Prima riga\n\nSeconda riga');
+  assert.equal(notes.instantlyHistoryNote(entries[2]).preview, true);
+  assert.equal(notes.instantlyHistoryNote(entries[2]).text, 'Mi interessa…');
+});
+
 function notesDb(initial, conflict=false, failure=null) {
  let stored=initial, writes=0;
  return {get value(){return stored;},get writes(){return writes;},from(){return {

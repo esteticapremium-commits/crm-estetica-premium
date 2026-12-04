@@ -3,7 +3,7 @@ import { awaitingOutcome } from "../appointmentWork";
 import { AppointmentOutcomeChoices, AppointmentTime } from "../AppointmentFields";
 import LeadTimeline from "../LeadTimeline";
 import LeadDateTimePicker from "../LeadDateTimePicker";
-import { appendLeadNote } from "../leadNotes";
+import { appendLeadNote, NOTE_SEPARATOR, splitNoteHistory } from "../leadNotes";
 import { topLeadPosition } from "../leadPosition";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
@@ -24,7 +24,6 @@ const BUILT_IN_CONTRACT_TEMPLATE_IDS = new Set([
   BUILT_IN_TRIAL_5K_RENEWAL_TEMPLATE_ID,
   BUILT_IN_PRIVATE_DEED_TEMPLATE_ID,
 ]);
-const NOTE_SEPARATOR = "\n\n---\n\n";
 const localDateTime = (date: Date) => { const pad = (value: number) => String(value).padStart(2, "0"); return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`; };
 const appointmentStamp = (value: string) => new Date(value).toLocaleString("it-IT", { timeZone: "Europe/Rome", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const activityTaskId = (activity: LeadActivity) => String(activity.details?.task_id || "");
@@ -115,16 +114,6 @@ function separateServiceStartDate(body: string) {
 function appendNote(history: string, note: string) {
   const entry = `${romeStamp()} — ${note.trim()}`;
   return history.trim() ? `${entry}${NOTE_SEPARATOR}${history.trim()}` : entry;
-}
-
-function splitNoteHistory(history: string) {
-  const text = history.trim();
-  if (!text) return [];
-  if (text.includes(NOTE_SEPARATOR)) return text.split(NOTE_SEPARATOR).filter(Boolean);
-  // Compatibilità con le note create prima del nuovo separatore: la prima
-  // nota rapida era su una riga, il testo restante è lo storico precedente.
-  const legacyTimed = text.match(/^(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}\s+—\s+[^\n]*)(?:\n([\s\S]+))?$/);
-  return legacyTimed ? [legacyTimed[1], legacyTimed[2]].filter(Boolean) : [text];
 }
 
 interface Props {

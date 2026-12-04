@@ -1874,6 +1874,7 @@ textarea:disabled { cursor: not-allowed; opacity: .54; }
 .theme-premium .lead-timeline li b { font-size:14px; }
 .theme-premium .lead-timeline li small { display:block; color:var(--ep-muted); font-size:12px; margin-top:5px; }
 .theme-premium .lead-timeline li p { white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0; font-size:13px; line-height:1.6; }
+.theme-premium .lead-timeline li .lead-timeline-email { margin-top:10px; padding:12px 14px; border:1px solid var(--ep-border); border-radius:12px; background:var(--ep-surface); }
 .theme-premium .lead-timeline li > div { display:flex; justify-content:space-between; gap:10px; }
 .theme-premium .lead-timeline li > div > button { align-self:flex-start; background:none; border:0; cursor:pointer; color:var(--ep-muted); }
 .theme-premium .schedule-controls { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:14px 0; }

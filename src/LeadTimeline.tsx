@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "./supabaseClient";
 import { romeStamp } from "./dates";
 import { withTimeout } from "./async";
+import { instantlyHistoryNote } from "./leadNotes";
 import { googleSaleHistoryOutcomes, saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
 import type { Contract, Lead, SalesRevenueEvent, Stage } from "./types";
 type CalendarOutcome = Pick<GoogleSale, "id" | "starts_at" | "appointment_type" | "outcome" | "qualified" | "assigned_to" | "note">;
@@ -60,7 +61,19 @@ export default function LeadTimeline({lead, stages, activities, notes, contracts
         {sale.note && <p>{sale.note}</p>}
       </>,
     })),
-    ...notes.map((note,i) => ({id:`note-${i}`,at:note.match(/^\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}/)?.[0] || null,content:<><b>Nota</b><p>{note}</p></>})),
+    ...notes.map((note, i) => {
+      const email = instantlyHistoryNote(note);
+      if (email) return {
+        id: `note-${i}`,
+        at: email.at,
+        content: <>
+          <b>{email.preview ? "Anteprima email · Instantly" : "Risposta email · Instantly"}</b>
+          {email.at && <small>{email.at}</small>}
+          <p className="lead-timeline-email">{email.text}</p>
+        </>,
+      };
+      return { id: `note-${i}`, at: note.match(/^\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}/)?.[0] || null, content: <><b>Nota</b><p>{note}</p></> };
+    }),
     ...moves.map(m => ({id:`move-${m.id}`,at:m.changed_at,content:<><b>Cambio fase</b><p>{stages.find(s => s.id === m.from_stage_id)?.name || "Fase precedente"} → {stages.find(s => s.id === m.to_stage_id)?.name || "Altra pipeline"}</p><small>{romeStamp(m.changed_at)} · {m.changed_by || "CRM"}</small></>})),
     ...contracts.flatMap(c => [
       {id:`contract-${c.id}`,at:c.created_at,content:<><b>Contratto preparato</b><p>{c.title}</p><small>{romeStamp(c.created_at)} · {c.created_by || "CRM"}</small></>},
