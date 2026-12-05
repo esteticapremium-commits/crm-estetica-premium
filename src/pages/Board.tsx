@@ -25,6 +25,7 @@ import { daysSinceLeadWork, latestActivityByLead } from "../leadRecency";
 const LeadCallContext = createContext(new Map<string, LeadCallProgress>());
 const CALL_REFRESH_MS = 10_000;
 const cardAppointmentDate = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const cardArrivalDate = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", year: "numeric" });
 
 const WORK_FILTERS = [
   ["all", "Tutti"],
@@ -613,7 +614,10 @@ function LeadCardInner({
   return (
     <>
       <div className="card-name-row">
-        <div className="name">{lead.name || "(senza nome)"}</div>
+        <div className="card-identity">
+          <div className="name">{lead.name || "(senza nome)"}</div>
+          <time className="card-arrival" dateTime={lead.created_at}>Arrivato il {cardArrivalDate.format(new Date(lead.created_at))}</time>
+        </div>
         {callablePhone && (
           <a
             className="card-call-button"
