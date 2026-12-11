@@ -19,6 +19,7 @@ export const EVENT_LABELS: Record<string, string> = {
   outreach_sent: "Outreach inviato",
   outreach_reply: "Risposta outreach",
   follow_up: "Follow-up",
+  contact_call: "Contatto telefonico",
   lead_qualification: "Qualifica lead",
   setting_call: "Tentativo di setting",
   setting_booked: "Setting fissato",
@@ -60,6 +61,14 @@ export const OUTCOME_LABELS: Record<string, string> = {
 };
 
 export type CallType = "lead" | "outbound" | "client" | "other";
+
+export function activityEventType(activity: Pick<LeadActivity, "event_type" | "outcome" | "scheduled_at" | "details">) {
+  const { event_type: type, outcome, scheduled_at: scheduledAt, details } = activity;
+  // Le vecchie risposte rapide venivano salvate come Discovery senza appuntamento.
+  if (type === "discovery_call" && outcome === "answered" && !scheduledAt && !details?.task_id) return "contact_call";
+  if (type === "setting_call" && details?.contact_type && details.contact_type !== "setting") return "contact_call";
+  return type ?? "";
+}
 
 export const CALL_TYPE_LABELS: Record<CallType, string> = {
   lead: "Richiamo",

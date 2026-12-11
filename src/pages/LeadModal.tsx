@@ -12,7 +12,7 @@ import { persistRevenue } from "../revenueRegistration";
 import { romeDay, romeStamp } from "../dates";
 import { isPrivateDeed, normalizeSpecificApprovalSignature, openSignedContractPdf } from "../contractPdf";
 import { PRIVATE_DEED_TEMPLATE, TRIAL_5K_RENEWAL_CONTRACT_TEMPLATE, TRIAL_CONTRACT_TEMPLATE } from "../defaultContractTemplates";
-import { CHANNEL_LABELS, defaultAudience, defaultCallType, EVENT_LABELS, OUTCOME_LABELS, quickActivityKey, revenueKey, type CallType } from "../salesKpi";
+import { activityEventType, CHANNEL_LABELS, defaultAudience, defaultCallType, EVENT_LABELS, OUTCOME_LABELS, quickActivityKey, revenueKey, type CallType } from "../salesKpi";
 import { APPOINTMENT_DURATION, APPOINTMENT_SHORT_LABELS, CLOSING_WON_LABEL, allowedOutcomes, appointmentSubject, createAppointment, isAppointmentClosed, leadAppointments, outcomeKey, recordAppointmentOutcome, updateAppointment, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
 import type { Contract, ContractTemplate, Lead, LeadActivity, Pipeline, SalesRevenueEvent, SalesOutreachEvent, SalesTask, Stage } from "../types";
 
@@ -265,7 +265,10 @@ export default function LeadModal({
   const [manualCallAt, setManualCallAt] = useState("");
   const persistedStage = useRef(lead?.stage_id);
   const persistedNextAction = useRef(lead?.next_action_date || "");
-  const contactType = callTypeOverride ?? defaultCallType(currentStageName);
+  const isSettingStage = ["SETTING", "RECALL", "NO ANSWER", "NO ANSWER 1-3", "NO ANSWER 4-5", "NO SHOW"]
+    .includes(currentStageName?.trim().toUpperCase() ?? "");
+  const defaultContactType = isSettingStage ? "setting" : defaultCallType(currentStageName);
+  const contactType = callTypeOverride ?? defaultContactType;
   const [planTitle, setPlanTitle] = useState("");
   const [planDue, setPlanDue] = useState("");
   const [planNote, setPlanNote] = useState("");
@@ -556,7 +559,7 @@ export default function LeadModal({
       setBusy(false); commercialActionLock.current = false;
       return setErr("Scegli la data effettiva della call, nel passato.");
     }
-    const eventType = isSetting ? "setting_call" : isCall ? "discovery_call" : outcome === "lost" ? "sale_outcome" : "follow_up";
+    const eventType = isContact ? "setting_call" : isDiscovery ? "discovery_call" : outcome === "lost" ? "sale_outcome" : "follow_up";
     // Chiave deterministica: due clic sullo stesso esito nello stesso minuto sono
     // lo stesso evento e il database rifiuta il secondo. Un tentativo reale più
     // tardi ha una chiave diversa e viene registrato normalmente.
@@ -575,7 +578,11 @@ export default function LeadModal({
       note: commercialNote.trim() || (outcome === "lost" ? lostReason.trim() : null),
       next_action_date: nextAction.trim() || null,
       created_by: meName?.trim() || null,
-      details: { assigned_to: lead.assigned_to || meName || null, owner_at_event: lead.assigned_to || meName || null },
+      details: {
+        assigned_to: lead.assigned_to || meName || null,
+        owner_at_event: lead.assigned_to || meName || null,
+        ...(isContact ? { contact_type: contactType } : {}),
+      },
       event_key: eventKey,
     }, { onConflict: "client_id,event_key" }).select("*").single();
     if (result.error) {
@@ -593,7 +600,7 @@ export default function LeadModal({
     }
     setActivityHistory((current) => [result.data as LeadActivity, ...current.filter((item) => item.id !== (result.data as LeadActivity).id)]);
     setCommercialNote(""); setCommercialMinutes(""); setQuickAction(null); setManualCallAt("");
-    setActivitySaved(isSetting ? "Tentativo di setting registrato" : outcome === "no_answer" ? "Tentativo registrato" : outcome === "answered" ? "Chiamata risposta registrata" : outcome === "completed" ? "Follow-up registrato" : outcome === "lost" ? "Lead segnato come perso" : "Discovery registrata");
+    setActivitySaved(outcome === "answered" ? (isSetting ? "Setting registrata" : "Contatto registrato") : isSetting ? "Tentativo di setting registrato" : outcome === "no_answer" ? "Tentativo registrato" : outcome === "completed" ? "Follow-up registrato" : outcome === "lost" ? "Lead segnato come perso" : "Discovery registrata");
     setBusy(false); commercialActionLock.current = false;
     if (bookClosing && outcome === "qualified") prepareAppointment("demo", eventKey);
     onUpdated?.();
@@ -1504,7 +1511,7 @@ export default function LeadModal({
                 const previousAt = typeof activity.details?.previous_at === "string" ? activity.details.previous_at : null;
                 const nextAt = typeof activity.details?.new_at === "string" ? activity.details.new_at : activity.scheduled_at;
                 const attempt = isBooking ? appointmentAttempts.get(activityTaskId(activity)) : null;
-                return {id:`activity-${activity.id}`, at:activity.occurred_at || activity.created_at, content:<div><span><b>{EVENT_LABELS[activity.event_type || ""] || activity.activity_type}{isBooking && attempt && attempt > 1 ? ` · ${attempt}ª prenotazione` : ""}</b><small>Avvenuto il {appointmentStamp(activity.occurred_at || activity.created_at)}</small><small>Registrato il {appointmentStamp(activity.created_at)} · {activity.created_by || "CRM"}</small>{isBooking && activity.scheduled_at && <small>Fissata per il {appointmentStamp(activity.scheduled_at)}</small>}{isReschedule && previousAt && nextAt && <small>Spostata dal {appointmentStamp(previousAt)} al {appointmentStamp(nextAt)}</small>}{!isBooking && !isReschedule && <small>{OUTCOME_LABELS[activity.outcome || ""] || activity.outcome || "—"}{activity.scheduled_at ? ` · Appuntamento del ${appointmentStamp(activity.scheduled_at)}` : ""}</small>}{activity.note && <small>{activity.note}</small>}</span>{!activityTaskId(activity) && <button type="button" aria-label="Elimina registrazione" disabled={busy} onClick={() => void removeCommercialActivity(activity)}>×</button>}</div>};
+                return {id:`activity-${activity.id}`, at:activity.occurred_at || activity.created_at, content:<div><span><b>{EVENT_LABELS[activityEventType(activity)] || activity.activity_type}{isBooking && attempt && attempt > 1 ? ` · ${attempt}ª prenotazione` : ""}</b><small>Avvenuto il {appointmentStamp(activity.occurred_at || activity.created_at)}</small><small>Registrato il {appointmentStamp(activity.created_at)} · {activity.created_by || "CRM"}</small>{isBooking && activity.scheduled_at && <small>Fissata per il {appointmentStamp(activity.scheduled_at)}</small>}{isReschedule && previousAt && nextAt && <small>Spostata dal {appointmentStamp(previousAt)} al {appointmentStamp(nextAt)}</small>}{!isBooking && !isReschedule && <small>{OUTCOME_LABELS[activity.outcome || ""] || activity.outcome || "—"}{activity.scheduled_at ? ` · Appuntamento del ${appointmentStamp(activity.scheduled_at)}` : ""}</small>}{activity.note && <small>{activity.note}</small>}</span>{!activityTaskId(activity) && <button type="button" aria-label="Elimina registrazione" disabled={busy} onClick={() => void removeCommercialActivity(activity)}>×</button>}</div>};
             })} />}
           </section>
           <section hidden={isNew || section !== "payments"}>          {!isNew && canRecordRevenue && (

@@ -16,6 +16,7 @@ function loadModule(path, dependencies = {}) {
 const { leadCallProgress } = loadModule("src/leadCallProgress.ts", {
   "./googleSales": loadModule("src/googleSales.ts"),
   "./leadWork": loadModule("src/leadWork.ts"),
+  "./salesKpi": loadModule("src/salesKpi.ts"),
 });
 const earlier = "2026-11-20T15:00:00Z";
 const later = "2026-11-23T14:00:00Z";
@@ -26,6 +27,36 @@ const task = (appointment_type, due_at, fields = {}) => ({
 });
 const google = (appointment_type, outcome, starts_at, fields = {}) => ({
   lead_id: "a", appointment_type, outcome, starts_at, qualified: null, ...fields,
+});
+
+test("una setting risposta resta una setting e lascia visibile la discovery", () => {
+  const progress = leadCallProgress([{ ...settingOutcome, details: { contact_type: "setting" } }], [], [
+    task("discovery", earlier),
+  ]).get("a");
+  assert.equal(progress.outcome.type, "setting");
+  assert.equal(progress.outcome.label, "Ha risposto");
+  assert.equal(progress.step.type, "discovery");
+});
+
+test("un richiamo e una vecchia risposta rapida compaiono come contatti", () => {
+  for (const activity of [
+    { ...settingOutcome, details: { contact_type: "lead" } },
+    { ...settingOutcome, event_type: "discovery_call" },
+  ]) {
+    const progress = leadCallProgress([activity], [], [task("discovery", earlier)]).get("a");
+    assert.equal(progress.outcome.type, "contact");
+    assert.equal(progress.outcome.label, "Ha risposto");
+    assert.equal(progress.step.type, "discovery");
+  }
+});
+
+test("una discovery CRM con esito in target conserva tipo ed esito", () => {
+  const progress = leadCallProgress([{
+    ...settingOutcome, event_type: "discovery_call", outcome: "qualified", scheduled_at: earlier,
+  }], [], [task("discovery", earlier)]).get("a");
+  assert.equal(progress.outcome.type, "discovery");
+  assert.equal(progress.outcome.label, "Svolta · In target");
+  assert.equal(progress.step, undefined);
 });
 
 test("una setting solo prenotata resta un appuntamento senza esito", () => {

@@ -1,7 +1,7 @@
 import { romeDay as dayInRome } from "./dates";
 import type { DailyNumbers } from "./dailySales";
 import { firstNewSaleIds, googleSaleMetrics, isCalendarClosingRevenue, isGoogleRevenue, saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
-import { activityTimestamp, isHeldClosing } from "./salesKpi";
+import { activityEventType, activityTimestamp, isHeldClosing } from "./salesKpi";
 import type { Contract, Lead, LeadActivity, SalesCost, SalesOutreachEvent, SalesRevenueEvent, SalesTask } from "./types";
 
 export interface DailyKpi {
@@ -339,7 +339,7 @@ export function calculateKpiRows({
     if (isFollowUpActivity(activity)) row.mexFollowUp += 1;
 
     if (isCallActivity(activity)) {
-      if (type === "setting_call") row.settingContacts += 1;
+      if (activityEventType(activity) === "setting_call") row.settingContacts += 1;
       if (callType === "outbound") row.callOutbound += 1;
       else if (callType === "client") row.callClient += 1;
       else if (callType === "other") row.callOther += 1;

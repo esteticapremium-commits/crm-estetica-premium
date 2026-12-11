@@ -1,21 +1,22 @@
 import { saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
 import { nextSteps } from "./leadWork";
+import { activityEventType } from "./salesKpi";
 import type { LeadActivity, SalesTask } from "./types";
 
 type CallType = NonNullable<SalesTask["appointment_type"]>;
-export type LeadCallActivity = Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "occurred_at" | "scheduled_at" | "created_at">;
+export type LeadCallActivity = Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "occurred_at" | "scheduled_at" | "created_at" | "details">;
 export type LeadGoogleCall = Pick<GoogleSale, "lead_id" | "appointment_type" | "outcome" | "qualified" | "starts_at">;
-export type CardCallOutcome = { type: CallType; at: string; label: string; missed: boolean };
+export type CardCallOutcome = { type: CallType | "contact"; at: string; label: string; missed: boolean };
 export type CardNextStep = { type: CallType | null; at: string; priority: boolean; host?: string | null };
 export type LeadCallProgress = { outcome?: CardCallOutcome; step?: CardNextStep };
 
-const activityTypes: Readonly<Record<string, CallType>> = {
-  setting_call: "setting", discovery_call: "discovery", demo_call: "demo",
+const activityTypes: Readonly<Record<string, CardCallOutcome["type"]>> = {
+  setting_call: "setting", contact_call: "contact", discovery_call: "discovery", demo_call: "demo",
 };
-export const leadCallEventTypes = Object.keys(activityTypes);
+export const leadCallEventTypes = ["setting_call", "discovery_call", "demo_call"];
 
 const outcomeLabels: Readonly<Record<string, string>> = {
-  answered: "Svolta", held: "Svolta", qualified: "Svolta · In target", not_qualified: "Svolta · Fuori target",
+  answered: "Ha risposto", held: "Svolta", qualified: "Svolta · In target", not_qualified: "Svolta · Fuori target",
   not_interested: "Svolta · Non interessato", no_answer: "Non risponde", no_show: "No-show",
   not_available_now: "Non disponibile ora",
   lost: "Offerta rifiutata",
@@ -29,9 +30,9 @@ export function leadCallProgress(activities: LeadCallActivity[], googleCalls: Le
   const byLead = new Map<string, LeadCallProgress>();
   const resolved = new Set<string>();
 
-  function record(leadId: string, outcome: CardCallOutcome, appointmentAt = outcome.at) {
+  function record(leadId: string, outcome: CardCallOutcome, appointmentAt: string | null = outcome.at) {
     if (!Number.isFinite(Date.parse(outcome.at))) return;
-    resolved.add(callKey(leadId, outcome.type, appointmentAt));
+    if (outcome.type !== "contact" && appointmentAt) resolved.add(callKey(leadId, outcome.type, appointmentAt));
     const entry = byLead.get(leadId) ?? {};
     if (!entry.outcome || Date.parse(outcome.at) > Date.parse(entry.outcome.at)) entry.outcome = outcome;
     byLead.set(leadId, entry);
@@ -45,14 +46,14 @@ export function leadCallProgress(activities: LeadCallActivity[], googleCalls: Le
   }
 
   for (const activity of activities) {
-    const type = activityTypes[activity.event_type ?? ""];
+    const type = activityTypes[activityEventType(activity)];
     const outcome = activity.outcome ?? "";
     const label = outcomeLabels[outcome];
     if (!type || !label) continue;
     record(activity.lead_id, {
       type, label, at: activity.occurred_at || activity.scheduled_at || activity.created_at,
       missed: outcome === "no_show" || outcome === "no_answer",
-    }, activity.scheduled_at || undefined);
+    }, activity.details?.contact_type ? null : activity.scheduled_at || undefined);
   }
 
   for (const sale of googleCalls) {
