@@ -51,7 +51,7 @@ async function readCallPages<T>(page: (offset: number, end: number) => PromiseLi
 async function readCallHistory(clientId: string): Promise<CallHistory> {
   const [activities, google] = await Promise.all([
     readCallPages<LeadCallActivity>((offset, end) => supabase.from("lead_activities")
-      .select("lead_id,event_type,outcome,occurred_at,scheduled_at,created_at,details")
+      .select("lead_id,event_type,outcome,occurred_at,scheduled_at,created_at,details,event_key")
       .eq("client_id", clientId).in("event_type", leadCallEventTypes).order("id").range(offset, end)),
     readCallPages<LeadGoogleCall>((offset, end) => supabase.from("google_sales_appointments")
       .select("lead_id,appointment_type,outcome,qualified,starts_at")

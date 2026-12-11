@@ -62,10 +62,12 @@ export const OUTCOME_LABELS: Record<string, string> = {
 
 export type CallType = "lead" | "outbound" | "client" | "other";
 
-export function activityEventType(activity: Pick<LeadActivity, "event_type" | "outcome" | "scheduled_at" | "details">) {
+export function activityEventType(activity: Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "scheduled_at" | "details" | "event_key">) {
   const { event_type: type, outcome, scheduled_at: scheduledAt, details } = activity;
-  // Le vecchie risposte rapide venivano salvate come Discovery senza appuntamento.
-  if (type === "discovery_call" && outcome === "answered" && !scheduledAt && !details?.task_id) return "contact_call";
+  // Le vecchie azioni rapide di contatto potevano avere il tipo della Discovery.
+  const quickNoAnswer = outcome === "no_answer" &&
+    activity.event_key?.startsWith(`quick:${activity.lead_id}:discovery_call:no_answer:`);
+  if (type === "discovery_call" && !scheduledAt && !details?.task_id && (outcome === "answered" || quickNoAnswer)) return "contact_call";
   if (type === "setting_call" && details?.contact_type && details.contact_type !== "setting") return "contact_call";
   return type ?? "";
 }

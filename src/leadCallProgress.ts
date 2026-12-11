@@ -4,7 +4,7 @@ import { activityEventType } from "./salesKpi";
 import type { LeadActivity, SalesTask } from "./types";
 
 type CallType = NonNullable<SalesTask["appointment_type"]>;
-export type LeadCallActivity = Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "occurred_at" | "scheduled_at" | "created_at" | "details">;
+export type LeadCallActivity = Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "occurred_at" | "scheduled_at" | "created_at" | "details" | "event_key">;
 export type LeadGoogleCall = Pick<GoogleSale, "lead_id" | "appointment_type" | "outcome" | "qualified" | "starts_at">;
 export type CardCallOutcome = { type: CallType | "contact"; at: string; label: string; missed: boolean };
 export type CardNextStep = { type: CallType | null; at: string; priority: boolean; host?: string | null };

@@ -50,6 +50,37 @@ test("un richiamo e una vecchia risposta rapida compaiono come contatti", () => 
   }
 });
 
+test("una setting senza risposta e una discovery successiva compaiono separatamente", () => {
+  const noAnswer = { ...settingOutcome, outcome: "no_answer" };
+  const progress = leadCallProgress([{ ...noAnswer, details: { contact_type: "setting" } }], [], [
+    task("discovery", later),
+  ]).get("a");
+  assert.equal(progress.outcome.type, "setting");
+  assert.equal(progress.outcome.label, "Non risponde");
+  assert.equal(progress.step.type, "discovery");
+  assert.equal(progress.step.at, later);
+});
+
+test("un vecchio tentativo rapido senza risposta non chiude una discovery", () => {
+  const progress = leadCallProgress([{
+    ...settingOutcome, event_type: "discovery_call", outcome: "no_answer",
+    event_key: "quick:a:discovery_call:no_answer:2026-11-20T15:00",
+  }], [], [task("discovery", earlier)]).get("a");
+  assert.equal(progress.outcome.type, "contact");
+  assert.equal(progress.outcome.label, "Non risponde");
+  assert.equal(progress.step.type, "discovery");
+});
+
+test("una discovery in agenda senza risposta conserva il proprio esito", () => {
+  const progress = leadCallProgress([{
+    ...settingOutcome, event_type: "discovery_call", outcome: "no_answer", scheduled_at: earlier,
+    details: { task_id: "discovery" }, event_key: "appointment:discovery:outcome",
+  }], [], [task("discovery", earlier)]).get("a");
+  assert.equal(progress.outcome.type, "discovery");
+  assert.equal(progress.outcome.missed, true);
+  assert.equal(progress.step, undefined);
+});
+
 test("una discovery CRM con esito in target conserva tipo ed esito", () => {
   const progress = leadCallProgress([{
     ...settingOutcome, event_type: "discovery_call", outcome: "qualified", scheduled_at: earlier,
