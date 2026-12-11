@@ -33,6 +33,8 @@ const appointmentOutcomeLabel: Record<AppointmentOutcome, string> = {
   won: CLOSING_WON_LABEL, lost: "Offerta rifiutata",
 };
 type ContactType = CallType | "setting";
+type RecallOutcome = "answered" | "not_available_now";
+type RecallDraft = { id: string; due: string; outcome: RecallOutcome };
 type AppointmentDraft = { task: SalesTask; due: string; note: string } & (
   { mode: "edit" } | { mode: "outcome"; outcome: AppointmentOutcome | ""; minutes: string; proposalMade?: boolean }
 );
@@ -245,7 +247,7 @@ export default function LeadModal({
   const [closingAction, setClosingAction] = useState<"held" | "no_show" | null>(null);
   const [closingMinutes, setClosingMinutes] = useState("");
   const [commercialNote, setCommercialNote] = useState("");
-  const [recallDraft, setRecallDraft] = useState<{ id: string; due: string } | null>(null);
+  const [recallDraft, setRecallDraft] = useState<RecallDraft | null>(null);
   const [commercialMinutes, setCommercialMinutes] = useState("");
   const [activitySaved, setActivitySaved] = useState("");
   const [activityHistory, setActivityHistory] = useState<LeadActivity[]>([]);
@@ -393,6 +395,12 @@ export default function LeadModal({
   const settingDue = pendingSetting && awaitingOutcome(pendingSetting);
   const hasDiscovery = activeAppointments.some(task => task.appointment_type === "discovery");
   const hasClosing = activeAppointments.some(task => task.appointment_type === "demo");
+  const recallStage = stages.find(stage => stage.pipeline_id === lead?.pipeline_id && stage.name.trim().toUpperCase() === "RECALL");
+  const canRecallAfterAnswer = !!recallStage && contactType !== "client" &&
+    !["CLOSED", "LOST", "NON IN TARGET"].includes(currentStageName?.trim().toUpperCase() ?? "") &&
+    !hasDiscovery && !hasClosing;
+  const answeredRecall = recallDraft?.outcome === "answered";
+  const recallDateComplete = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(recallDraft?.due || "");
   const appointmentAttempts = new Map<string, number>();
   const attemptsByType = { setting: 0, discovery: 0, demo: 0 };
   [...appointments].sort((a, b) => a.created_at.localeCompare(b.created_at)).forEach((task) => {
@@ -401,6 +409,7 @@ export default function LeadModal({
   });
 
   function openAppointmentDraft(task: SalesTask, mode: AppointmentDraft["mode"]) {
+    setRecallDraft(null);
     setQuickAction(null);
     setClosingAction(null);
     setAppointmentFeedback(null);
@@ -487,10 +496,19 @@ export default function LeadModal({
     }
   }
 
-  async function saveContactDisposition(outcome: "not_available_now" | "not_interested") {
+  function toggleRecallDraft(outcome: RecallOutcome) {
+    setErr(null);
+    setActivitySaved("");
+    setRecallDraft(recallDraft?.outcome === outcome ? null : { id: crypto.randomUUID(), due: "", outcome });
+  }
+
+  async function saveContactDisposition(outcome: RecallOutcome | "not_interested") {
     if (!lead || commercialActionLock.current) return;
-    const recallAt = outcome === "not_available_now" && recallDraft?.due ? new Date(recallDraft.due) : null;
-    if (recallAt && (!Number.isFinite(recallAt.getTime()) || recallAt.getTime() <= Date.now())) {
+    const draft = recallDraft?.outcome === outcome ? recallDraft : null;
+    if (outcome !== "not_interested" && !draft) return;
+    const recallAt = draft?.due ? new Date(draft.due) : null;
+    if ((outcome === "answered" && !recallDateComplete) ||
+      (recallAt && (!Number.isFinite(recallAt.getTime()) || recallAt.getTime() <= Date.now()))) {
       setErr("Scegli una data e un orario futuri per il richiamo.");
       return;
     }
@@ -501,7 +519,7 @@ export default function LeadModal({
     try {
       const { data, error } = await withTimeout(supabase.rpc("record_lead_contact_disposition", {
         p_lead_id: lead.id, p_expected_stage_id: persistedStage.current ?? lead.stage_id,
-        p_request_id: outcome === "not_available_now" && recallDraft ? recallDraft.id : crypto.randomUUID(),
+        p_request_id: draft?.id ?? crypto.randomUUID(),
         p_outcome: outcome, p_contact_type: contactType, p_note: commercialNote.trim() || null,
         p_recall_at: recallAt?.toISOString() ?? null,
       }));
@@ -514,7 +532,7 @@ export default function LeadModal({
       setLostReason(updated.lost_reason || "");
       setCommercialNote("");
       setRecallDraft(null);
-      setActivitySaved(outcome === "not_interested" ? "Lead spostato in LOST" : recallAt ? "Lead spostato in RECALL · Richiamo fissato" : "Lead spostato in RECALL");
+      setActivitySaved(outcome === "not_interested" ? "Lead spostato in LOST" : recallAt ? `RECALL · Richiamo fissato per il ${appointmentStamp(recallAt.toISOString())}` : "Lead spostato in RECALL");
       onUpdated?.();
       await Promise.all([reloadActivityHistory(), reloadFollowUps()]);
     } catch (reason) {
@@ -658,6 +676,7 @@ export default function LeadModal({
 
   function prepareAppointment(type: AppointmentType, previousOutcomeKey?: string) {
     if (busy && !previousOutcomeKey) return;
+    setRecallDraft(null);
     setBooking({ id: crypto.randomUUID(), type, due: "", note: "", audience: type === "setting" ? "lead" : defaultAudience(currentStageName), previousOutcomeKey });
     setAppointmentFeedback(null);
     requestAnimationFrame(() => document.getElementById("lead-booking-form")?.scrollIntoView({ block: "nearest" }));
@@ -1259,13 +1278,21 @@ export default function LeadModal({
               {((actionGroup === "discovery" && hasDiscovery) || (actionGroup === "closing" && hasClosing)) && <p>Per le call in agenda usa «Registra esito» in Appuntamenti del lead.</p>}
               <div className="lead-action-groups">{[["contact", "Contatto"], ["discovery", "Discovery"], ["closing", "Closing"], ["other", "Altre azioni"]].map(([id, label]) => <button type="button" key={id} aria-pressed={actionGroup === id} onClick={() => { setActionGroup(id); if (id !== "contact") setRecallDraft(null); setQuickAction(null); setClosingAction(null); setManualCallAt(""); }}>{label}</button>)}</div>
               <div className={"commercial-quick-actions action-group-" + actionGroup}>
-                {!settingDue && !settingOutcomeDraft && <button data-action-group="contact" type="button" disabled={busy} onClick={() => void recordQuickActivity("no_answer")}><b>Non risponde</b><small>Registra un tentativo</small></button>}
-                {!settingDue && !settingOutcomeDraft && <button data-action-group="contact" type="button" disabled={busy} onClick={() => void recordQuickActivity("answered")}><b>Ha risposto</b><small>Call senza discovery</small></button>}
-                {!settingOutcomeDraft && stages.some(stage => stage.pipeline_id === lead?.pipeline_id && stage.name.trim().toUpperCase() === "RECALL") && (
+                {!settingDue && !settingOutcomeDraft && <button data-action-group="contact" type="button" disabled={busy || !!recallDraft} onClick={() => void recordQuickActivity("no_answer")}><b>Non risponde</b><small>Registra un tentativo</small></button>}
+                {!settingDue && !settingOutcomeDraft && <button data-action-group="contact" type="button"
+                  disabled={busy || !!booking || !!appointmentDraft || (canRecallAfterAnswer && !appointmentsReady)}
+                  className={answeredRecall ? "active" : undefined}
+                  aria-expanded={canRecallAfterAnswer ? answeredRecall : undefined}
+                  aria-controls={answeredRecall ? "contact-recall-detail" : undefined}
+                  onClick={() => canRecallAfterAnswer ? toggleRecallDraft("answered") : void recordQuickActivity("answered")}>
+                  <b>Ha risposto</b><small>{canRecallAfterAnswer ? "Fissa un richiamo" : "Registra il contatto"}</small>
+                </button>}
+                {!settingOutcomeDraft && recallStage && (
                   <button data-action-group="contact" type="button" disabled={busy}
-                    className={recallDraft ? "active" : undefined} aria-expanded={!!recallDraft}
-                    aria-controls={recallDraft ? "contact-recall-detail" : undefined}
-                    onClick={() => setRecallDraft(recallDraft ? null : { id: crypto.randomUUID(), due: "" })}>
+                    className={recallDraft?.outcome === "not_available_now" ? "active" : undefined}
+                    aria-expanded={recallDraft?.outcome === "not_available_now"}
+                    aria-controls={recallDraft?.outcome === "not_available_now" ? "contact-recall-detail" : undefined}
+                    onClick={() => toggleRecallDraft("not_available_now")}>
                     <b>Non disponibile ora</b><small>Sposta in RECALL</small>
                   </button>
                 )}
@@ -1289,18 +1316,19 @@ export default function LeadModal({
                 <button data-action-group="other" type="button" disabled={busy} className={quickAction === "lost" ? "active danger" : "danger"} onClick={() => { setClosingAction(null); setQuickAction("lost"); }}><b>Perso</b><small>Indica il motivo</small></button>
               </div>
               {actionGroup === "contact" && recallDraft && <div className="commercial-quick-detail contact-recall-detail" id="contact-recall-detail">
+                {answeredRecall && <LeadDateTimePicker key={recallDraft.id} value={recallDraft.due} onChange={due => setRecallDraft({ ...recallDraft, due })} disabled={busy} revealPanel />}
                 <div className="field">
                   <label htmlFor="contact-recall-note">Nota facoltativa</label>
                   <input id="contact-recall-note" value={commercialNote} onChange={e => setCommercialNote(e.target.value)} disabled={busy} />
                 </div>
-                <details>
+                {!answeredRecall && <details>
                   <summary>Fissa un richiamo <small>(facoltativo)</small></summary>
                   <LeadDateTimePicker value={recallDraft.due} onChange={due => setRecallDraft({ ...recallDraft, due })} disabled={busy} revealPanel />
-                </details>
+                </details>}
                 <div className="commercial-quick-confirm">
                   <button type="button" className="btn small" disabled={busy} onClick={() => setRecallDraft(null)}>Annulla</button>
-                  <button type="button" className="btn small primary" disabled={busy} onClick={() => void saveContactDisposition("not_available_now")}>
-                    {busy ? "Salvataggio…" : "Sposta in RECALL"}
+                  <button type="button" className="btn small primary" disabled={busy || (answeredRecall && !recallDateComplete)} onClick={() => void saveContactDisposition(recallDraft.outcome)}>
+                    {busy ? "Salvataggio…" : answeredRecall ? "Salva e sposta in RECALL" : "Sposta in RECALL"}
                   </button>
                 </div>
               </div>}

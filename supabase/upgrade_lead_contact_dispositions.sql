@@ -15,7 +15,7 @@ declare
   note_text text := nullif(trim(p_note), '');
 begin
   if auth.uid() is null then raise exception 'Accesso richiesto'; end if;
-  if p_request_id is null or p_outcome is null or p_outcome not in ('not_available_now', 'not_interested')
+  if p_request_id is null or p_outcome is null or p_outcome not in ('answered', 'not_available_now', 'not_interested')
     or p_contact_type is null or p_contact_type not in ('setting', 'lead', 'outbound', 'client', 'other') then
     raise exception 'Esito del contatto non valido';
   end if;
@@ -25,8 +25,23 @@ begin
   if exists(select 1 from public.lead_activities a where a.client_id=target.client_id and a.lead_id=target.id
     and a.event_key=activity_key and a.outcome=p_outcome) then return target; end if;
   if target.stage_id is distinct from p_expected_stage_id then raise exception 'La fase del lead è cambiata. Riapri la scheda e riprova'; end if;
-  if p_recall_at is not null and (p_outcome <> 'not_available_now' or p_recall_at <= now()) then
+  if (p_outcome = 'answered' and p_recall_at is null)
+    or (p_recall_at is not null and (p_outcome = 'not_interested' or p_recall_at <= now() or not isfinite(p_recall_at))) then
     raise exception 'Scegli una data e un orario futuri per il richiamo';
+  end if;
+  if p_outcome = 'answered' then
+    if p_contact_type = 'client' or exists (
+      select 1 from public.stages s where s.id = target.stage_id
+        and upper(trim(s.name)) in ('CLOSED', 'LOST', 'NON IN TARGET')
+    ) then raise exception 'Il richiamo da questo esito è disponibile per i lead in lavorazione'; end if;
+    if exists (
+      select 1 from public.sales_tasks t where t.client_id = target.client_id and t.lead_id = target.id
+        and t.appointment_type in ('discovery', 'demo') and t.completed_at is null
+        and coalesce(t.appointment_status, 'scheduled') in ('scheduled', 'rescheduled')
+    ) or exists (
+      select 1 from public.google_sales_appointments g where g.client_id = target.client_id and g.lead_id = target.id
+        and g.appointment_type in ('discovery', 'demo') and g.outcome = 'pending'
+    ) then raise exception 'C’è già una Discovery o una Closing in agenda per questo lead'; end if;
   end if;
 
   stage_name := case when p_outcome='not_interested' then 'LOST' else 'RECALL' end;
@@ -49,9 +64,11 @@ begin
   end if;
   insert into public.lead_activities (lead_id,client_id,pipeline_id,activity_type,event_type,channel,call_type,outcome,
     occurred_at,note,next_action_date,created_by,details,event_key)
-  values(target.id,target.client_id,target.pipeline_id,'call',case when p_contact_type='setting' then 'setting_call' else 'discovery_call' end,
+  values(target.id,target.client_id,target.pipeline_id,'call',
+    case when p_outcome='answered' or p_contact_type='setting' then 'setting_call' else 'discovery_call' end,
     'phone',case when p_contact_type='setting' then 'outbound' else p_contact_type end,p_outcome,now(),note_text,
-    target.next_action_date,author,jsonb_build_object('assigned_to',target.assigned_to,'owner_at_event',target.assigned_to),activity_key);
+    target.next_action_date,author,jsonb_build_object('assigned_to',target.assigned_to,'owner_at_event',target.assigned_to)
+      || case when p_outcome='answered' then jsonb_build_object('contact_type',p_contact_type) else '{}'::jsonb end,activity_key);
   return target;
 end;
 $$;
