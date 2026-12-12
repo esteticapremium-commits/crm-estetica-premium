@@ -24,6 +24,17 @@ const BUILT_IN_CONTRACT_TEMPLATE_IDS = new Set([
   BUILT_IN_TRIAL_5K_RENEWAL_TEMPLATE_ID,
   BUILT_IN_PRIVATE_DEED_TEMPLATE_ID,
 ]);
+const LEAD_SOURCES = [
+  ["Instantly", "Instantly · email"],
+  ["DM Instagram", "DM Instagram"],
+  ["DM Facebook", "DM Facebook"],
+  ["DM LinkedIn", "DM LinkedIn"],
+  ["DM Altro", "DM altro"],
+  ["Meta Ads", "Meta Ads"],
+  ["Cold call", "Chiamata a freddo"],
+  ["WhatsApp a freddo", "WhatsApp a freddo"],
+  ["Altro", "Altro"],
+] as const;
 const localDateTime = (date: Date) => { const pad = (value: number) => String(value).padStart(2, "0"); return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`; };
 const appointmentStamp = (value: string) => new Date(value).toLocaleString("it-IT", { timeZone: "Europe/Rome", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const activityTaskId = (activity: LeadActivity) => String(activity.details?.task_id || "");
@@ -1463,12 +1474,8 @@ export default function LeadModal({
             <div className="field" style={{ flex: 1 }}>
               <label>Fonte</label>
               <select value={source} onChange={(e) => setSource(e.target.value)}>
-                {source && !["Instantly", "DM Instagram", "DM Facebook", "DM LinkedIn", "DM Altro", "Meta Ads", "Cold call", "Altro"].includes(source) && <option value={source}>{source} · storico</option>}
-                <option value="Instantly">Instantly · email</option>
-                <option value="DM Instagram">DM Instagram</option>
-                <option value="DM Facebook">DM Facebook</option>
-                <option value="DM LinkedIn">DM LinkedIn</option>
-                <option value="DM Altro">DM altro</option><option value="Meta Ads">Meta Ads</option><option value="Cold call">Chiamata a freddo</option><option value="Altro">Altro</option>
+                {source && !LEAD_SOURCES.some(([value]) => value === source) && <option value={source}>{source} · storico</option>}
+                {LEAD_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
             <div className="field" style={{ flex: 1 }}>

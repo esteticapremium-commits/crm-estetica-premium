@@ -50,6 +50,11 @@ test('data storica rimane visibile in assenza di task',()=>{assert.equal(work.ma
 test('tutti i richiami del giorno sono rilevati anche se esiste un arretrato',()=>{assert.equal(work.matchesWork(lead,[task('old','2026-10-30T09:00:00Z'),task('new','2026-11-02T09:00:00Z')],'today','2026-11-02',false),true);});
 const kpi=module('src/salesKpi.ts');
 test('ads e cold call non diventano DM',()=>{assert.equal(kpi.normalizedLeadSource('Facebook Ads'),'ads');assert.equal(kpi.normalizedLeadSource('Cold call'),'cold_call');assert.equal(kpi.normalizedLeadSource('DM Facebook'),'dm');assert.equal(kpi.normalizedLeadSource('Instantly'),'instantly');});
+test('WhatsApp a freddo ha un canale dedicato', () => {
+  assert.equal(kpi.normalizedLeadSource('WhatsApp a freddo'), 'cold_whatsapp');
+  assert.equal(kpi.normalizedLeadSource('  Cold WhatsApp  '), 'cold_whatsapp');
+  assert.equal(kpi.normalizedLeadSource('Chiamata a freddo'), 'cold_call');
+});
 
 for (const [type, stored, duration, googleDuration] of [['setting', 15, 15, 30], ['discovery', 60, 30, 30], ['discovery', null, 30, 30], ['demo', 60, 60, 60]]) {
   test(`spostamento ${type} da ${stored} minuti mantiene l’identità e usa ${googleDuration} minuti su Google`, async () => {
