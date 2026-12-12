@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+const leadSearch={};
+vm.runInNewContext(ts.transpileModule(readFileSync("src/leadSearch.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:leadSearch});
 const exports={};
-vm.runInNewContext(ts.transpileModule(readFileSync('src/calendarLayout.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Date,Intl});
+vm.runInNewContext(ts.transpileModule(readFileSync('src/calendarLayout.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Date,Intl,require:name=>{assert.equal(name,"./leadSearch");return leadSearch;}});
 const {layoutIntervals,nextTimedEvent,romeMinutes}=exports;
 const event=(id,start,end)=>({id,start,end});
 test('sovrapposizioni parziali, non soltanto inizi identici, affiancate',()=>{

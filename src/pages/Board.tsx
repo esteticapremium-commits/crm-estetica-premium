@@ -17,6 +17,7 @@ import {
 } from "@dnd-kit/core";
 import { supabase } from "../supabaseClient";
 import { withTimeout } from "../async";
+import { leadSearchMatcher } from "../leadSearch";
 import type { Client, Lead, Pipeline, SalesTask, Stage } from "../types";
 import LeadModal from "./LeadModal";
 import { romeDay, romeToday } from "../dates";
@@ -260,6 +261,7 @@ export default function Board({
   const cardProgress = useMemo(() => leadCallProgress(callHistory.activities, callHistory.google, pendingTasks), [callHistory, pendingTasks]);
   const latestActivity = useMemo(() => latestActivityByLead(activityStamps, completedTaskStamps), [activityStamps, completedTaskStamps]);
 
+  const matchesSearch = useMemo(() => leadSearchMatcher(search), [search]);
   const visibleLeads = useMemo(() => leads.filter(l => {
     const stage = stages.find(s => s.id === l.stage_id)?.name || "";
     const today = romeToday();
@@ -270,8 +272,8 @@ export default function Board({
       || (presetView === "contracts" && pendingContracts.some(c => c.lead_id === l.id && (!c.expires_at || new Date(c.expires_at).getTime() > Date.now())));
     return matchesPreset && matchesWork(l, pendingTasks, workFilter, romeToday(), ["CLOSED", "LOST"].includes(stage))
       && (!sourceFilter || l.source === sourceFilter) && (!ownerFilter || l.assigned_to === ownerFilter)
-      && (!search.trim() || [l.name, l.phone, l.email].some(v => v?.toLowerCase().includes(search.trim().toLowerCase())));
-  }).sort((a,b) => stages.findIndex(s => s.id === a.stage_id) - stages.findIndex(s => s.id === b.stage_id) || a.position-b.position || b.created_at.localeCompare(a.created_at)), [leads, stages, pendingTasks, pendingContracts, presetView, workFilter, sourceFilter, ownerFilter, search]);
+      && matchesSearch(l);
+  }).sort((a,b) => stages.findIndex(s => s.id === a.stage_id) - stages.findIndex(s => s.id === b.stage_id) || a.position-b.position || b.created_at.localeCompare(a.created_at)), [leads, stages, pendingTasks, pendingContracts, presetView, workFilter, sourceFilter, ownerFilter, matchesSearch]);
   const workableLeads = visibleLeads.filter(l => !["CLOSED", "LOST"].includes(stages.find(s => s.id === l.stage_id)?.name || ""));
   function openLead(lead: Lead) { setQueue(visibleLeads.map(l => l.id)); setEditing(lead); }
   function navigateLead(direction: number) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { supabase } from "../supabaseClient";
 import type { Client, Lead, Pipeline, SalesTask, Stage } from "../types";
 import { romeToday } from "../dates";
+import { leadSearchMatcher, leadSearchText } from "../leadSearch";
 import { appointmentSubject, deleteAppointment, updateAppointment } from "../appointments";
 
 type View = "today" | "future" | "missing" | "done";
@@ -35,7 +36,8 @@ function TaskForm({ item, leads, clientId, meName, onClose, onSaved }: { item: S
   const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
   const saveLock = useRef(false);
   const selectedLead = leads.find((lead) => lead.id === leadId);
-  const matches = leadSearch.trim().length < 2 ? [] : leads.filter((lead) => `${lead.name ?? ""} ${lead.phone ?? ""} ${lead.email ?? ""}`.toLowerCase().includes(leadSearch.trim().toLowerCase())).slice(0, 8);
+  const query = leadSearchText(leadSearch);
+  const matches = query.length < 2 ? [] : leads.filter(leadSearchMatcher(query)).slice(0, 8);
   function chooseLead(lead: Lead) { setLeadId(lead.id); setLeadSearch(""); if (!title) setTitle(`Follow-up — ${lead.name || "Lead"}`); }
   async function save() {
     if (saveLock.current) return;

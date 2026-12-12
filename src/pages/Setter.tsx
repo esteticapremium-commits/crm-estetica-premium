@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { AppointmentTime } from "../AppointmentFields";
 import LeadDateTimePicker from "../LeadDateTimePicker";
 import { withTimeout } from "../async";
+import { leadSearchFilter, leadSearchMatcher, leadSearchText } from "../leadSearch";
 import { romeStamp, romeToday } from "../dates";
 import { reportRange } from "../dailySales";
 import { matchesSetterQueue, setterWorkQueue, setterColumns as columns, summarizeSetterQueue, type SetterQueueFilter, type SetterStage } from "../setterQueue";
@@ -158,10 +159,10 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
   }, [admin, clientId]);
 
   const shown = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase("it-IT");
+    const matchesSearch = leadSearchMatcher(search);
     return (workspace?.queue || []).filter(lead => {
       if (admin && owner && lead.setter_id !== owner) return false;
-      if (term && ![lead.name, lead.phone, lead.email].some(value => value?.toLocaleLowerCase("it-IT").includes(term))) return false;
+      if (!matchesSearch(lead)) return false;
       return matchesSetterQueue(lead, filter, today, now);
     });
   }, [workspace, search, admin, owner, filter, today, now]);
@@ -567,12 +568,12 @@ function AssignmentDialog({ clientId, staff, onClose, onSaved }: { clientId: str
   const setters = staff.filter(person => person.role === "setter");
   const sellers = staff.filter(person => person.role === "venditore");
   useEffect(() => {
-    const query = term.trim().replace(/[%,()_]/g, "");
+    const query = leadSearchText(term);
     if (query.length < 2) { setChoices([]); return; }
     let active = true;
     const timer = window.setTimeout(() => {
       withTimeout(supabase.from("leads").select("id,name,phone").eq("client_id", clientId)
-        .or(`name.ilike.%${query}%,phone.ilike.%${query}%`).order("name").limit(40)).then(({ data, error }) => {
+        .or(leadSearchFilter(query, ["name", "phone"])).order("name").limit(40)).then(({ data, error }) => {
         if (error) throw error;
         if (active) setChoices(data ?? []);
       }).catch(reason => { if (active) setMessage(errorMessage(reason)); });

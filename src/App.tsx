@@ -4,6 +4,7 @@ import { useAuth } from "./useAuth";
 import { useTeamPresence } from "./useTeamPresence";
 import type { Client, Lead, Pipeline, Stage } from "./types";
 import { withTimeout } from "./async";
+import { leadSearchFilter, leadSearchText } from "./leadSearch";
 function lazyPage<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
   return lazy(() => Promise.race([
     loader(),
@@ -171,21 +172,25 @@ export default function App() {
 
   // Ricerca globale: per nome o telefono, su tutti i lead visibili
   useEffect(() => {
-    const term = q.trim();
-    if (auth.profile?.role === "setter" || term.length < 2 || term.includes(",") || term.includes(")")) {
-      // virgole e parentesi romperebbero il filtro .or(): le ignoriamo
-      setQResults([]);
-      return;
-    }
+    const term = leadSearchText(q);
+    setQResults([]);
+    if (auth.profile?.role === "setter" || term.length < 2) return;
+    const controller = new AbortController();
     const t = setTimeout(() => {
       supabase
         .from("leads")
         .select("id, name, phone, client_id, pipeline_id, stage_id")
-        .or(`name.ilike.%${term}%,phone.ilike.%${term}%`)
+        .or(leadSearchFilter(term, ["name", "phone"]))
         .limit(8)
-        .then(({ data }) => setQResults((data as Lead[]) ?? []));
+        .abortSignal(controller.signal)
+        .then(({ data }) => {
+          if (!controller.signal.aborted) setQResults((data as Lead[]) ?? []);
+        });
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [q, auth.profile?.role]);
 
   function selectLead(l: Lead) {

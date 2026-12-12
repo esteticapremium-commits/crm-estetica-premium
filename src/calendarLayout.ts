@@ -1,3 +1,5 @@
+import { leadSearchMatcher, leadSearchText } from "./leadSearch";
+
 /** Placement only: never changes event dates or booking rules. */
 export function layoutIntervals<T extends { start: number; end: number; id: string }>(items: T[]) {
   const sorted = [...items].sort((a,b) => a.start-b.start || a.end-b.end || a.id.localeCompare(b.id));
@@ -36,11 +38,6 @@ export function nextTimedEvent(events: readonly { at: string; allDay?: boolean; 
 
 
 export function calendarLeadMatches<T extends {name: string | null; email: string | null; phone: string | null}>(leads: T[], search: string) {
-  const normalize = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-  const query = normalize(search);
-  if (!query) return [];
-  const phoneQuery = query.replace(/[\s()+.-]/g, "");
-  return leads.filter(lead =>
-    normalize([lead.name, lead.email, lead.phone].filter(Boolean).join(" ")).includes(query) ||
-    (/^\d+$/.test(phoneQuery) && (lead.phone || "").replace(/\D/g, "").includes(phoneQuery)));
+  const query = leadSearchText(search);
+  return query ? leads.filter(leadSearchMatcher(query, ["name", "email", "phone"])) : [];
 }

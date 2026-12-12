@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { withTimeout } from "../async";
+import { leadSearchFilter, leadSearchText } from "../leadSearch";
 import { supabase } from "../supabaseClient";
 import "./DatabaseLeads.css";
 
@@ -69,11 +70,8 @@ export default function DatabaseLeads({ clientId }: { clientId: string }) {
           .eq("client_id", clientId);
         if (filter === "available") query = query.is("setter_id", null).is("handed_off_at", null).eq("state", "new");
         if (filter === "assigned") query = query.not("setter_id", "is", null);
-        const term = search.trim().replace(/[^\p{L}\p{N} @+.'-]/gu, "");
-        if (term) {
-          const phoneTerm = /^[+\d\s.-]+$/.test(term) ? term.replace(/\D/g, "") : term;
-          query = query.or(`name.ilike.*${term}*,city.ilike.*${term}*,region.ilike.*${term}*,email.ilike.*${term}*,phone.ilike.*${phoneTerm}*`);
-        }
+        const term = leadSearchText(search);
+        if (term) query = query.or(leadSearchFilter(term, ["name", "city", "region", "email", "phone"]));
         const [list, count] = await Promise.all([
           withTimeout(query.order("source_row").order("id").range(page * pageSize, (page + 1) * pageSize - 1)),
           withTimeout(supabase.from("database_leads").select("id", { count: "exact", head: true }).eq("client_id", clientId)),
