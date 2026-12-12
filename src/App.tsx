@@ -43,7 +43,7 @@ function readNavigation(key: string) {
 function saveNavigation(key: string, value: string) {
   try { window.sessionStorage.setItem(key, value); } catch { /* Lo storage non blocca la navigazione. */ }
 }
-type NavIconName = "home" | "pipeline" | "tasks" | "calendar" | "sales" | "kpi" | "contracts" | "company" | "editorial" | "revenue" | "comp" | "settings";
+type NavIconName = "home" | "pipeline" | "tasks" | "calendar" | "sales" | "kpi" | "contracts" | "company" | "editorial" | "revenue" | "comp" | "campaigns" | "settings";
 
 function NavIcon({ name }: { name: NavIconName }) {
   const paths: Record<NavIconName, ReactNode> = {
@@ -57,6 +57,7 @@ function NavIcon({ name }: { name: NavIconName }) {
     company: <><path d="M4 21V8l8-4v17M12 10l8-3v14M2 21h20"/><path d="M8 11h.01M8 15h.01M8 19h.01M16 11h.01M16 15h.01M16 19h.01"/></>,
     editorial: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 9h18M8 13h3M8 17h7"/></>,
     revenue: <><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5c-.8-.7-1.9-1-3.1-1-1.8 0-3 .8-3 2s1 1.8 3 2.2c2.1.4 3.2 1 3.2 2.4 0 1.3-1.2 2.4-3.3 2.4-1.4 0-2.7-.4-3.7-1.2M12 5.5v13"/></>,
+    campaigns: <><path d="M4 16a9 9 0 1 1 4 4l-5 1z"/><path d="M8 10h8m-8 4h5"/></>,
     comp: <><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.7-4.2 3.2-6.5 7.5-6.5s6.8 2.3 7.5 6.5"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></>,
   };
@@ -360,6 +361,12 @@ export default function App() {
           <button title="Calendario" className={tab === "calendar" ? "active" : ""} onClick={() => setTab("calendar")}><NavIcon name="calendar" /> Calendario</button>
           <button title="Vendite" className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}><NavIcon name="sales" /> Vendite</button>
           <button title="Automazioni" className={tab === "risveglio" ? "active" : ""} onClick={() => setTab("risveglio")}><NavIcon name="pipeline" /> Automazioni</button>
+          {isAdmin && auth.userId === "cc9de596-9011-4d70-b3f5-4c5e49f6cec3" && (
+            <button type="button" title="Campagne WhatsApp" aria-label="Campagne WhatsApp (apre una nuova scheda)"
+              onClick={() => window.open("https://ep-gestionale-whatsapp.vercel.app", "_blank", "noopener,noreferrer")}>
+              <NavIcon name="campaigns" /> Campagne WhatsApp
+            </button>
+          )}
           <button title="KPI vendite" className={tab === "kpi" ? "active" : ""} onClick={() => setTab("kpi")}><NavIcon name="kpi" /> KPI vendite</button>
           <button title="Contratti" className={tab === "contracts" ? "active" : ""} onClick={() => setTab("contracts")}><NavIcon name="contracts" /> Contratti</button>
           {isAdmin && <><span className="nav-label">Azienda</span><button title="Resoconto giornaliero" className={tab === "dailyReport" ? "active" : ""} onClick={() => setTab("dailyReport")}><NavIcon name="kpi" /> Resoconto giornaliero</button><button title="Contratti team" className={tab === "teamContracts" ? "active" : ""} onClick={() => setTab("teamContracts")}><NavIcon name="contracts" /> Contratti team</button><button title="Attività del team" className={tab === "team" ? "active" : ""} onClick={() => setTab("team")}><NavIcon name="comp" /> Attività del team</button><button title="Task Aziendali" className={tab === "personal" ? "active" : ""} onClick={() => setTab("personal")}><NavIcon name="company" /> Task Aziendali</button><button title="Piano editoriale" className={tab === "editorial" ? "active" : ""} onClick={() => setTab("editorial")}><NavIcon name="editorial" /> Piano editoriale</button><span className="nav-label">Sistema</span><button title="Impostazioni" className={tab === "admin" ? "active" : ""} onClick={() => setTab("admin")}><NavIcon name="settings" /> Impostazioni</button></>}
