@@ -2,7 +2,6 @@ import { useHiddenPipeline } from "../pipelineVisibility";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { supabase } from "../supabaseClient";
 import { normalizeSpecificApprovalSignature } from "../contractPdf";
-import SetterRegistrationAdmin from "./SetterRegistrationAdmin";
 import type { Client, Contract, ContractTemplate, Pipeline, Stage } from "../types";
 
 /* Chiamata alla funzione protetta che gestisce gli utenti */
@@ -117,7 +116,6 @@ export default function Admin({
       <div className="settings-content">
         {sub === "attivita" && <ActivityPanel clients={clients} />}
         {sub === "accessi" && <>
-          {clients.filter(client => client.name === "Estetica Premium").map(client => <SetterRegistrationAdmin key={client.id} clientId={client.id} />)}
           <UsersPanel clients={clients} />
         </>}
         {sub === "contratti" && <ContractsPanel clients={clients} />}
@@ -945,7 +943,8 @@ function UsersPanel({ clients }: { clients: Client[] }) {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [staffRole, setStaffRole] = useState<"venditore" | "setter">("venditore");
+  const [pendingRemoval, setPendingRemoval] = useState<SecretaryRow | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -963,13 +962,32 @@ function UsersPanel({ clients }: { clients: Client[] }) {
     load();
   }, []);
 
+  async function removeUser() {
+    if (!pendingRemoval || removing || pendingRemoval.role === "admin") return;
+    setRemoving(true);
+    setErr(null);
+    try {
+      const result = await callAdmin("delete_user", { user_id: pendingRemoval.id });
+      if (!result?.ok) {
+        setErr(result?.error || "Eliminazione non confermata. Controlla gli accessi.");
+        return;
+      }
+      setMsg(`Accesso eliminato per ${pendingRemoval.full_name || pendingRemoval.email}.`);
+      setPendingRemoval(null);
+      await load();
+    } catch {
+      setErr("Risposta non disponibile. Ricarica gli accessi prima di riprovare.");
+    } finally {
+      setRemoving(false);
+    }
+  }
+
   async function create() {
     setErr(null);
     setMsg(null);
     if (!email.trim() || !password.trim() || !clientId)
       return setErr("Compila email, password e cliente.");
-    if (staffRole === "setter" && !fullName.trim()) return setErr("Inserisci il nome del setter.");
-    const res = await callAdmin(staffRole === "setter" ? "create_setter" : "create_venditore", {
+    const res = await callAdmin("create_venditore", {
       email: email.trim(),
       password,
       client_id: clientId,
@@ -993,6 +1011,14 @@ function UsersPanel({ clients }: { clients: Client[] }) {
       {err && <div className="notice err">{err}</div>}
       {msg && <div className="notice ok">{msg}</div>}
 
+      {pendingRemoval && <section className="notice warn" role="alertdialog" aria-label="Conferma eliminazione account">
+        <p>Eliminare definitivamente l’account di <b>{pendingRemoval.full_name || pendingRemoval.email}</b> ({pendingRemoval.email})?
+          Verranno rimossi anche le assegnazioni del ruolo e i registri di presenza collegati. L’operazione è irreversibile.</p>
+        <button className="btn small" disabled={removing} onClick={() => setPendingRemoval(null)}>Annulla</button>{" "}
+        <button className="btn small danger" disabled={removing} onClick={() => void removeUser()}>
+          {removing ? "Eliminazione…" : "Elimina definitivamente"}
+        </button>
+      </section>}
       {loading ? (
         <div style={{ color: "var(--muted)" }}>Caricamento…</div>
       ) : (
@@ -1032,14 +1058,8 @@ function UsersPanel({ clients }: { clients: Client[] }) {
                   </button>
                   <button
                     className="btn small danger"
-                    onClick={async () => {
-                      if (!confirm(`Eliminare l'accesso di ${u.email}?`)) return;
-                      const res = await callAdmin("delete_user", {
-                        user_id: u.id,
-                      });
-                      if (res.error) return alert(res.error);
-                      load();
-                    }}
+                    disabled={removing}
+                    onClick={() => { setErr(null); setMsg(null); setPendingRemoval(u); }}
                   >
                     Elimina
                   </button>
@@ -1050,14 +1070,8 @@ function UsersPanel({ clients }: { clients: Client[] }) {
         </table>
       )}
 
-      <h3 style={{ fontSize: 14, marginTop: 18 }}>Crea nuovo accesso</h3>
+      <h3 style={{ fontSize: 14, marginTop: 18 }}>Crea accesso venditore</h3>
       <div className="users-create-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-        <div className="field">
-          <label>Ruolo</label>
-          <select value={staffRole} onChange={e => setStaffRole(e.target.value as typeof staffRole)}>
-            <option value="venditore">Venditore</option><option value="setter">Setter</option>
-          </select>
-        </div>
         <div className="field">
           <label>Nome</label>
           <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="es. Mario Rossi" />

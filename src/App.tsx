@@ -16,7 +16,6 @@ function lazyPage<T extends ComponentType<any>>(loader: () => Promise<{ default:
 const Campaigns = lazyPage(() => import("./pages/Campaigns"));
 const Automazioni = lazyPage(() => import("./pages/Automazioni"));
 const Login = lazyPage(() => import("./pages/Login"));
-const SetterRegistration = lazyPage(() => import("./pages/SetterRegistration"));
 const LeadModal = lazyPage(() => import("./pages/LeadModal"));
 const Board = lazyPage(() => import("./pages/Board"));
 const Admin = lazyPage(() => import("./pages/Admin"));
@@ -27,7 +26,6 @@ const EditorialPlan = lazyPage(() => import("./pages/EditorialPlan"));
 const TeamContracts = lazyPage(() => import("./pages/TeamContracts"));
 const Contracts = lazyPage(() => import("./pages/Contracts"));
 const Tasks = lazyPage(() => import("./pages/Tasks"));
-const Setter = lazyPage(() => import("./pages/Setter"));
 const DatabaseLeads = lazyPage(() => import("./pages/DatabaseLeads"));
 const Calendar = lazyPage(() => import("./pages/Calendar"));
 const PersonalTasks = lazyPage(() => import("./pages/PersonalTasks"));
@@ -36,9 +34,9 @@ const TeamActivity = lazyPage(() => import("./pages/TeamActivity"));
 
 const DailySalesReport = lazyPage(() => import("./pages/DailySalesReport"));
 
-type Tab = "whatsapp" | "databaseLeads" | "setter" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
+type Tab = "whatsapp" | "databaseLeads" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
 const sharedTabs: Tab[] = ["risveglio","board", "sales", "kpi", "tasks", "calendar", "control", "contracts"];
-const adminTabs: Tab[] = ["databaseLeads", "setter", "dailyReport", "admin", "editorial", "personal", "team", "teamContracts"];
+const adminTabs: Tab[] = ["databaseLeads", "dailyReport", "admin", "editorial", "personal", "team", "teamContracts"];
 function readNavigation(key: string) {
   try { return window.sessionStorage.getItem(key); } catch { return null; }
 }
@@ -163,8 +161,8 @@ export default function App() {
     if (!navigationKey) { setNavigationOwner(null); return; }
     const saved = readNavigation(navigationKey) as Tab | null;
     const role = auth.profile?.role;
-    const allowed = role === "setter" ? ["setter"] : [...sharedTabs, ...(role === "admin" ? adminTabs : []), ...(canManageCampaigns ? ["whatsapp"] : [])];
-    setTab(role === "setter" ? "setter" : saved === "tasks" ? "board" : saved && allowed.includes(saved) ? saved : role === "venditore" ? "board" : "control");
+    const allowed = [...sharedTabs, ...(role === "admin" ? adminTabs : []), ...(canManageCampaigns ? ["whatsapp"] : [])];
+    setTab(saved === "tasks" ? "board" : saved && allowed.includes(saved) ? saved : role === "venditore" ? "board" : "control");
     setNavigationOwner(navigationKey);
   }, [navigationKey]);
 
@@ -300,9 +298,8 @@ export default function App() {
     return <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento documento…</div>}><FirmaPage token={firmaMatch[1]} /></Suspense></ModuleBoundary>;
   }
 
-  const setterRegistration = window.location.hash.match(/^#\/setter-(registrazione|attiva)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
-  if (setterRegistration) {
-    return <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento…</div>}><SetterRegistration token={setterRegistration[2]} activation={setterRegistration[1] === "attiva"} /></Suspense></ModuleBoundary>;
+  if (/^#\/setter-(registrazione|attiva)\//i.test(window.location.hash)) {
+    return <div className="center-msg">Questo link di registrazione non è più attivo.</div>;
   }
 
   if (recoveryFlow) {
@@ -335,10 +332,18 @@ export default function App() {
     );
   }
 
+  // Le sessioni residue del ruolo dismesso non devono aprire le pagine di vendita.
+  if (isSetter) {
+    return <div className="center-msg">
+      <p>Questa area non è più disponibile.</p>
+      <button className="btn" onClick={() => supabase.auth.signOut()}>Esci</button>
+    </div>;
+  }
+
   const currentClient = clients.find((c) => c.id === clientId) ?? null;
   const currentPipeline = pipelines.find((p) => p.id === pipelineId) ?? null;
   const boardPipeline = currentPipeline ?? pipelines[0] ?? null;
-  const headerTools = !isSetter && !["editorial", "contracts", "personal", "team", "setter", "databaseLeads"].includes(tab) ? (
+  const headerTools = !["editorial", "contracts", "personal", "team", "databaseLeads"].includes(tab) ? (
     <div className="section-global-tools">
       {pipelines.length > 1 && ["board", "sales", "tasks"].includes(tab) && (
         <select className="select" value={(tab === "board" ? boardPipeline?.id : pipelineId) ?? ""} onChange={(e) => setPipelineId(e.target.value)} title="Scegli la pipeline">
@@ -358,12 +363,10 @@ export default function App() {
         <div className="brand" aria-label="Estetica Premium"><div className="brand-logo">EP</div></div>
         <button className="sidebar-toggle" type="button" onClick={() => setSidebarCollapsed((v) => !v)} aria-label={sidebarCollapsed ? "Espandi barra laterale" : "Riduci barra laterale"} title={sidebarCollapsed ? "Espandi menu" : "Riduci menu"}>{sidebarCollapsed ? "›" : "‹"}</button>
         <nav className="side-nav" aria-label="Navigazione principale">
-          {isSetter ? <button title="Setter" className="active" onClick={() => setTab("setter")}><NavIcon name="tasks" /> Setter</button> : <>
           <span className="nav-label">{isAdmin ? "Azienda" : "Generale"}</span>
           <button title="Panoramica" className={tab === "control" ? "active" : ""} onClick={() => setTab("control")}><NavIcon name="home" /> Panoramica</button>
           <span className="nav-label">CRM</span>
           <button title="Pipeline" className={tab === "board" ? "active" : ""} onClick={() => setTab("board")}><NavIcon name="pipeline" /> Pipeline</button>
-          {isAdmin && <button title="Setter" className={tab === "setter" ? "active" : ""} onClick={() => setTab("setter")}><NavIcon name="tasks" /> Setter</button>}
           {isAdmin && <button title="Database Leads" className={tab === "databaseLeads" ? "active" : ""} onClick={() => setTab("databaseLeads")}><NavIcon name="company" /> Database Leads</button>}
           <button title="Calendario" className={tab === "calendar" ? "active" : ""} onClick={() => setTab("calendar")}><NavIcon name="calendar" /> Calendario</button>
           <button title="Vendite" className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}><NavIcon name="sales" /> Vendite</button>
@@ -375,21 +378,16 @@ export default function App() {
           <button title="KPI vendite" className={tab === "kpi" ? "active" : ""} onClick={() => setTab("kpi")}><NavIcon name="kpi" /> KPI vendite</button>
           <button title="Contratti" className={tab === "contracts" ? "active" : ""} onClick={() => setTab("contracts")}><NavIcon name="contracts" /> Contratti</button>
           {isAdmin && <><span className="nav-label">Azienda</span><button title="Resoconto giornaliero" className={tab === "dailyReport" ? "active" : ""} onClick={() => setTab("dailyReport")}><NavIcon name="kpi" /> Resoconto giornaliero</button><button title="Contratti team" className={tab === "teamContracts" ? "active" : ""} onClick={() => setTab("teamContracts")}><NavIcon name="contracts" /> Contratti team</button><button title="Attività del team" className={tab === "team" ? "active" : ""} onClick={() => setTab("team")}><NavIcon name="comp" /> Attività del team</button><button title="Task Aziendali" className={tab === "personal" ? "active" : ""} onClick={() => setTab("personal")}><NavIcon name="company" /> Task Aziendali</button><button title="Piano editoriale" className={tab === "editorial" ? "active" : ""} onClick={() => setTab("editorial")}><NavIcon name="editorial" /> Piano editoriale</button><span className="nav-label">Sistema</span><button title="Impostazioni" className={tab === "admin" ? "active" : ""} onClick={() => setTab("admin")}><NavIcon name="settings" /> Impostazioni</button></>}
-          </>}
         </nav>
-        {!isSetter && <details className={`presence-disclosure ${presenceStatus}`}><summary title="Informazioni sulla registrazione della presenza CRM"><span aria-hidden="true">●</span><b>{presenceStatus === "recording" ? "Presenza CRM registrata" : presenceStatus === "connecting" ? "Registro presenza in connessione" : "Registro presenza non disponibile"}</b></summary><div><b>Registro di utilizzo del CRM</b><p>Registriamo apertura, ultima presenza e intervalli di utilizzo stimato, consultabili dall’amministratore per organizzare il lavoro del team. Nessun testo digitato o screenshot viene raccolto.</p><p>Il CRM in primo piano con interazioni recenti è considerato in uso. I tempi non rappresentano le ore lavorate. Conservazione: 30 giorni. Per informazioni e accesso ai tuoi dati, rivolgiti al titolare.</p></div></details>}
-        <div className="sidebar-user"><div className="avatar">{(auth.profile.full_name || auth.email || "?").charAt(0).toUpperCase()}</div><div><b>{auth.profile.full_name || auth.email}</b><span>{isAdmin ? "Amministratore" : isSetter ? "Setter" : "Venditore"}</span></div><button title="Esci" onClick={() => supabase.auth.signOut()}>↪</button></div>
+        <details className={`presence-disclosure ${presenceStatus}`}><summary title="Informazioni sulla registrazione della presenza CRM"><span aria-hidden="true">●</span><b>{presenceStatus === "recording" ? "Presenza CRM registrata" : presenceStatus === "connecting" ? "Registro presenza in connessione" : "Registro presenza non disponibile"}</b></summary><div><b>Registro di utilizzo del CRM</b><p>Registriamo apertura, ultima presenza e intervalli di utilizzo stimato, consultabili dall’amministratore per organizzare il lavoro del team. Nessun testo digitato o screenshot viene raccolto.</p><p>Il CRM in primo piano con interazioni recenti è considerato in uso. I tempi non rappresentano le ore lavorate. Conservazione: 30 giorni. Per informazioni e accesso ai tuoi dati, rivolgiti al titolare.</p></div></details>
+        <div className="sidebar-user"><div className="avatar">{(auth.profile.full_name || auth.email || "?").charAt(0).toUpperCase()}</div><div><b>{auth.profile.full_name || auth.email}</b><span>{isAdmin ? "Amministratore" : "Venditore"}</span></div><button title="Esci" onClick={() => supabase.auth.signOut()}>↪</button></div>
       </aside>
       <main className="app-main">
         <div className="app-content" ref={contentRef}><ModuleBoundary resetKey={tab}><Suspense fallback={<div className="center-msg">Caricamento modulo…</div>}>
       {workspaceError && <div className="center-msg module-error"><b>Connessione temporaneamente non disponibile</b><span>{workspaceError}</span><button className="btn primary" onClick={() => window.location.reload()}>Riprova</button></div>}
-      {isSetter && (auth.profile.client_id
-        ? <Setter key={auth.profile.client_id} clientId={auth.profile.client_id} admin={false} />
-        : <div className="center-msg">Chiedi al titolare di assegnarti un’azienda.</div>)}
-      {!isSetter && !workspaceError && <>
+      {!workspaceError && <>
       {canManageCampaigns && (tab === "whatsapp" || campaignsMounted) &&
         <Campaigns visible={tab === "whatsapp"} />}
-      {tab === "setter" && isAdmin && currentClient && <Setter key={currentClient.id} clientId={currentClient.id} admin /> }
       {tab === "databaseLeads" && isAdmin && currentClient && <DatabaseLeads key={currentClient.id} clientId={currentClient.id} />}
       {tab === "board" &&
         (currentClient && boardPipeline ? (
