@@ -5,7 +5,11 @@ const CLIENT_ID = import.meta.env.VITE_GOOGLE_CALENDAR_CLIENT_ID as string | und
 export const OWNER_CALENDAR_ID = "ettoreandrosoni@estetica-premium.it";
 const OWNER_CALENDAR_BLUE = "9";
 
-export type GoogleEvent = { id: string; iCalUID?: string; created?: string; originalStartTime?: { dateTime?: string; date?: string }; summary?: string; description?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } };
+export type GoogleEvent = {
+  hangoutLink?: string;
+  organizer?: { displayName?: string; email?: string };
+  attendees?: Array<{ self?: boolean; organizer?: boolean; resource?: boolean; email?: string }>;
+  id: string; iCalUID?: string; created?: string; originalStartTime?: { dateTime?: string; date?: string }; summary?: string; description?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } };
 type Token = { accessToken: string; expiresAt: number };
 
 function saveToken(accessToken: string, expiresIn = 3600) {
