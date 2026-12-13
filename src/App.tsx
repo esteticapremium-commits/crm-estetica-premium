@@ -12,6 +12,7 @@ function lazyPage<T extends ComponentType<any>>(loader: () => Promise<{ default:
   ]));
 }
 
+const Campaigns = lazyPage(() => import("./pages/Campaigns"));
 const Automazioni = lazyPage(() => import("./pages/Automazioni"));
 const Login = lazyPage(() => import("./pages/Login"));
 const SetterRegistration = lazyPage(() => import("./pages/SetterRegistration"));
@@ -34,7 +35,7 @@ const TeamActivity = lazyPage(() => import("./pages/TeamActivity"));
 
 const DailySalesReport = lazyPage(() => import("./pages/DailySalesReport"));
 
-type Tab = "databaseLeads" | "setter" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
+type Tab = "whatsapp" | "databaseLeads" | "setter" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
 const sharedTabs: Tab[] = ["risveglio","board", "sales", "kpi", "tasks", "calendar", "control", "contracts"];
 const adminTabs: Tab[] = ["databaseLeads", "setter", "dailyReport", "admin", "editorial", "personal", "team", "teamContracts"];
 function readNavigation(key: string) {
@@ -97,6 +98,13 @@ export default function App() {
   const [recoveryFlow] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery");
   const [tab, setTab] = useState<Tab>("control");
+  const canManageCampaigns = auth.profile?.role === "admin" && auth.userId === "cc9de596-9011-4d70-b3f5-4c5e49f6cec3";
+  const [campaignsMounted, setCampaignsMounted] = useState(false);
+  // Mantieni bozze e invii in corso passando alla pipeline nella stessa sessione.
+  useEffect(() => {
+    if (!canManageCampaigns) setCampaignsMounted(false);
+    else if (tab === "whatsapp") setCampaignsMounted(true);
+  }, [tab, canManageCampaigns]);
   const [navigationOwner, setNavigationOwner] = useState<string | null>(null);
   const navigationKey = auth.userId && auth.profile ? `ep-navigation:${auth.userId}:${auth.profile.role}` : null;
   const [clients, setClients] = useState<Client[]>([]);
@@ -154,7 +162,7 @@ export default function App() {
     if (!navigationKey) { setNavigationOwner(null); return; }
     const saved = readNavigation(navigationKey) as Tab | null;
     const role = auth.profile?.role;
-    const allowed = role === "setter" ? ["setter"] : [...sharedTabs, ...(role === "admin" ? adminTabs : [])];
+    const allowed = role === "setter" ? ["setter"] : [...sharedTabs, ...(role === "admin" ? adminTabs : []), ...(canManageCampaigns ? ["whatsapp"] : [])];
     setTab(role === "setter" ? "setter" : saved === "tasks" ? "board" : saved && allowed.includes(saved) ? saved : role === "venditore" ? "board" : "control");
     setNavigationOwner(navigationKey);
   }, [navigationKey]);
@@ -361,11 +369,9 @@ export default function App() {
           <button title="Calendario" className={tab === "calendar" ? "active" : ""} onClick={() => setTab("calendar")}><NavIcon name="calendar" /> Calendario</button>
           <button title="Vendite" className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}><NavIcon name="sales" /> Vendite</button>
           <button title="Automazioni" className={tab === "risveglio" ? "active" : ""} onClick={() => setTab("risveglio")}><NavIcon name="pipeline" /> Automazioni</button>
-          {isAdmin && auth.userId === "cc9de596-9011-4d70-b3f5-4c5e49f6cec3" && (
-            <button type="button" title="Campagne WhatsApp" aria-label="Campagne WhatsApp (apre una nuova scheda)"
-              onClick={() => window.open("https://ep-gestionale-whatsapp.vercel.app", "_blank", "noopener,noreferrer")}>
-              <NavIcon name="campaigns" /> Campagne WhatsApp
-            </button>
+          {canManageCampaigns && (
+            <button type="button" title="Campagne WhatsApp" className={tab === "whatsapp" ? "active" : ""}
+              onClick={() => setTab("whatsapp")}><NavIcon name="campaigns" /> Campagne WhatsApp</button>
           )}
           <button title="KPI vendite" className={tab === "kpi" ? "active" : ""} onClick={() => setTab("kpi")}><NavIcon name="kpi" /> KPI vendite</button>
           <button title="Contratti" className={tab === "contracts" ? "active" : ""} onClick={() => setTab("contracts")}><NavIcon name="contracts" /> Contratti</button>
@@ -382,6 +388,8 @@ export default function App() {
         ? <Setter key={auth.profile.client_id} clientId={auth.profile.client_id} admin={false} />
         : <div className="center-msg">Chiedi al titolare di assegnarti un’azienda.</div>)}
       {!isSetter && !workspaceError && <>
+      {canManageCampaigns && (tab === "whatsapp" || campaignsMounted) &&
+        <Campaigns visible={tab === "whatsapp"} />}
       {tab === "setter" && isAdmin && currentClient && <Setter key={currentClient.id} clientId={currentClient.id} admin /> }
       {tab === "databaseLeads" && isAdmin && currentClient && <DatabaseLeads key={currentClient.id} clientId={currentClient.id} />}
       {tab === "board" &&

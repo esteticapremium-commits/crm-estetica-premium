@@ -1,0 +1,20 @@
+.ep-campaigns { flex:1; display:flex; flex-direction:column; min-height:0; width:100%; color:var(--ep-ink); background:var(--ep-canvas); }
+.ep-campaigns[hidden],.ep-campaigns iframe[hidden] {display:none!important}
+.ep-campaigns > header {flex:none; padding:24px 34px 0; border-bottom:1px solid var(--ep-border); background:var(--ep-surface)}
+.ep-campaigns > header h1 {margin:0 0 12px; color:var(--ep-ink-strong); font-size:clamp(24px,2.1vw,32px); font-weight:780; letter-spacing:-.035em; line-height:1.2}
+.ep-campaigns > header nav {display:flex; align-items:stretch; gap:20px; overflow-x:auto; scrollbar-width:thin}
+.ep-campaigns > header nav button {display:flex;align-items:center;gap:6px; flex:none; background:none; border:none; border-bottom:3px solid transparent; border-radius:0; padding:10px 1px 11px; color:var(--ep-muted); font:inherit; font-size:14px; font-weight:600; cursor:pointer}
+.ep-campaigns > header nav button:is(:hover,[aria-current]) {color:var(--ep-brand); border-bottom-color:var(--ep-brand)}
+.ep-campaigns > header nav button span {padding:2px 6px; background:var(--ep-brand); color:white; border-radius:20px; font-size:11px}
+.ep-campaign-body {position:relative; flex:1; min-height:0}
+.ep-campaign-body iframe {position:absolute; inset:0; display:block; height:100%; width:100%; border:0}
+.ep-campaign-status {display:flex; align-items:center; justify-content:center; gap:14px; padding:40px 18px; flex-wrap:wrap; color:var(--ep-muted); font-size:15px}
+@media(max-width:1100px) {
+  .ep-campaigns > header {padding:18px 18px 0}
+  .ep-campaigns > header nav {gap:14px}
+  .ep-campaigns > header nav button {font-size:13px}
+}
+@media(max-width:680px) {
+  .ep-campaigns > header {padding:14px 12px 0}
+  .ep-campaigns > header h1 {font-size:21px; margin-bottom:5px}
+}
