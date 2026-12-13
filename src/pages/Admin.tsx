@@ -1,3 +1,4 @@
+import { useHiddenPipeline } from "../pipelineVisibility";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { supabase } from "../supabaseClient";
 import { normalizeSpecificApprovalSignature } from "../contractPdf";
@@ -52,6 +53,7 @@ export default function Admin({
     if (!selClient && clients[0]) setSelClient(clients[0].id);
   }, [clients, selClient]);
 
+  const hidden = useHiddenPipeline();
   const loadPipelines = useCallback(() => {
     if (!selClient) {
       setPipelines([]);
@@ -64,13 +66,13 @@ export default function Admin({
       .eq("client_id", selClient)
       .order("position")
       .then(({ data }) => {
-        const list = (data as Pipeline[]) ?? [];
+        const list = ((data as Pipeline[]) ?? []).filter(p => p.id !== hidden);
         setPipelines(list);
         setSelPipeline((prev) =>
           list.find((p) => p.id === prev) ? prev : list[0]?.id ?? null
         );
       });
-  }, [selClient]);
+  }, [selClient, hidden]);
 
   useEffect(() => {
     loadPipelines();

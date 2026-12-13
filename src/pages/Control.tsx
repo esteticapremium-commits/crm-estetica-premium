@@ -1,3 +1,4 @@
+import { useHiddenPipeline } from "../pipelineVisibility";
 import GoogleSalesPending from "../GoogleSalesPending";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
@@ -18,6 +19,7 @@ const timeLabel = (iso: string) => new Intl.DateTimeFormat("it-IT", { hour: "2-d
 export default function Control({ client, pipelines, meName, admin, onOpenLead, onOpenCalendar, onOpenLegacyTasks }: { onOpenLead: (lead: Lead) => void; onOpenCalendar: () => void; onOpenLegacyTasks: () => void; client: Client; pipelines: Pipeline[]; meName: string; admin: boolean }) {
   const [leads, setLeads] = useState<Lead[]>([]); const [stages, setStages] = useState<Stage[]>([]); const [activities, setActivities] = useState<LeadActivity[]>([]); const [completedTaskStamps, setCompletedTaskStamps] = useState<Pick<SalesTask, "lead_id" | "completed_at">[]>([]); const [moves, setMoves] = useState<StageEvent[]>([]); const [tasks, setTasks] = useState<SalesTask[]>([]); const [team, setTeam] = useState<Profile[]>([]); const [companyOverview, setCompanyOverview] = useState<CompanyOverview | null>(null); const [overviewError, setOverviewError] = useState<string | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null);
   const [attentionLimit, setAttentionLimit] = useState(8);
+  const hidden = useHiddenPipeline();
   const ids = pipelines.map((p) => p.id); const idsKey = ids.join(",");
 
   useEffect(() => {
@@ -28,9 +30,10 @@ export default function Control({ client, pipelines, meName, admin, onOpenLead, 
     ]), 20_000, "La panoramica sta impiegando troppo tempo a rispondere.").then(([l, s, a, m, t, completed, p]) => {
       const failure = [l, s, a, m, t, completed, p].find((r) => r.error)?.error;
       if (failure) setError(`Non è stato possibile caricare la panoramica: ${failure.message}`);
-      setLeads((l.data as Lead[]) ?? []); setStages((s.data as Stage[]) ?? []); setActivities((a.data as LeadActivity[]) ?? []); setMoves((m.data as StageEvent[]) ?? []); setTasks((t.data as SalesTask[]) ?? []); setCompletedTaskStamps((completed.data as Pick<SalesTask, "lead_id" | "completed_at">[]) ?? []); setTeam((p.data as Profile[]) ?? []); setLoading(false);
+      const visibleIds = new Set((l.data ?? []).map(lead => lead.id));
+      setLeads((l.data as Lead[]) ?? []); setStages((s.data as Stage[]) ?? []); setActivities((a.data as LeadActivity[]) ?? []); setMoves(((m.data as StageEvent[]) ?? []).filter(m => !hidden || visibleIds.has(m.lead_id))); setTasks(((t.data as SalesTask[]) ?? []).filter(t => !hidden || !t.lead_id || visibleIds.has(t.lead_id))); setCompletedTaskStamps((completed.data as Pick<SalesTask, "lead_id" | "completed_at">[]) ?? []); setTeam((p.data as Profile[]) ?? []); setLoading(false);
     }).catch((reason) => { setError(reason instanceof Error ? reason.message : "Errore di connessione durante il caricamento della panoramica."); setLoading(false); });
-  }, [client.id, idsKey]);
+  }, [client.id, idsKey, hidden]);
   useEffect(() => { if (admin) return; setCompanyOverview(null); setOverviewError(null); supabase.rpc("seller_company_overview", { p_client_id: client.id }).then(({ data, error }) => { if (error) setOverviewError("Il quadro generale dell'azienda non è ancora disponibile."); else setCompanyOverview(((data as CompanyOverview[] | null)?.[0]) ?? null); }); }, [admin, client.id]);
 
   const mine = (name: string | null) => !admin && (name ?? "").trim().toLowerCase() === meName.trim().toLowerCase();

@@ -1,3 +1,4 @@
+import { useHiddenPipeline } from "../pipelineVisibility";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../supabaseClient";
 import type { Client, Lead, Pipeline, SalesTask, Stage } from "../types";
@@ -13,7 +14,8 @@ const priorityFirst = (a: SalesTask, b: SalesTask) => Number(Boolean(b.is_priori
 
 export default function Tasks({ client, pipeline, meName, admin, headerTools, onOpenLead }: { client: Client; pipeline: Pipeline | null; meName: string; admin: boolean; headerTools?: ReactNode; onOpenLead: (lead: Lead) => void }) {
   const [tasks, setTasks] = useState<SalesTask[]>([]); const [leads, setLeads] = useState<Lead[]>([]); const [stages, setStages] = useState<Stage[]>([]); const [view, setView] = useState<View>("today"); const [editing, setEditing] = useState<SalesTask | "new" | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null); const today = romeToday();
-  const load = useCallback(async () => { const [a, b, c] = await Promise.all([supabase.from("sales_tasks").select("*").eq("client_id", client.id).order("due_at"), supabase.from("leads").select("*").eq("client_id", client.id), supabase.from("stages").select("*").eq("client_id", client.id).order("position")]); setError(a.error?.message ?? null); setTasks((a.data as SalesTask[]) ?? []); setLeads((b.data as Lead[]) ?? []); setStages((c.data as Stage[]) ?? []); }, [client.id]);
+  const hidden = useHiddenPipeline();
+  const load = useCallback(async () => { const [a, b, c] = await Promise.all([supabase.from("sales_tasks").select("*").eq("client_id", client.id).order("due_at"), supabase.from("leads").select("*").eq("client_id", client.id), supabase.from("stages").select("*").eq("client_id", client.id).order("position")]); setError(a.error?.message ?? null); setTasks((a.data as SalesTask[]) ?? []); setLeads(((b.data as Lead[]) ?? []).filter(l => !hidden || l.pipeline_id !== hidden)); setStages((c.data as Stage[]) ?? []); }, [client.id, hidden]);
   useEffect(() => { void load(); }, [load]);
   const leadById = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads]); const stageById = useMemo(() => new Map(stages.map((s) => [s.id, s])), [stages]);
   const scoped = tasks.filter((t) => !pipeline || !t.lead_id || leadById.get(t.lead_id)?.pipeline_id === pipeline.id); const open = scoped.filter((t) => !t.completed_at); const late = open.filter((t) => dayOf(t.due_at) < today); const todayTasks = open.filter((t) => dayOf(t.due_at) === today); const future = open.filter((t) => dayOf(t.due_at) > today); const done = scoped.filter((t) => t.completed_at && dayOf(t.completed_at) === today);

@@ -1,3 +1,4 @@
+import { HiddenPipeline, excludeArchived } from "./pipelineVisibility";
 import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { useAuth } from "./useAuth";
@@ -110,7 +111,7 @@ export default function App() {
   const [clients, setClients] = useState<Client[]>([]);
   const [clientId, setClientId] = useState<string | null>(null);
   const hideCauzione = auth.email?.trim().toLowerCase() === "ettoreandrosoni@estetica-premium.it";
-  const archivedPipelineId = "c5038ac8-5431-47a2-920b-9271dd06593e";
+  const archivedPipelineId = hideCauzione ? "c5038ac8-5431-47a2-920b-9271dd06593e" : null;
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [pipelineId, setPipelineId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -186,9 +187,8 @@ export default function App() {
     if (auth.profile?.role === "setter" || term.length < 2) return;
     const controller = new AbortController();
     const t = setTimeout(() => {
-      supabase
-        .from("leads")
-        .select("id, name, phone, client_id, pipeline_id, stage_id")
+      excludeArchived(supabase.from("leads")
+        .select("id, name, phone, client_id, pipeline_id, stage_id"), archivedPipelineId)
         .or(leadSearchFilter(term, ["name", "phone"]))
         .limit(8)
         .abortSignal(controller.signal)
@@ -200,7 +200,7 @@ export default function App() {
       clearTimeout(t);
       controller.abort();
     };
-  }, [q, auth.profile?.role]);
+  }, [q, auth.profile?.role, archivedPipelineId]);
 
   function selectLead(l: Lead) {
     setQ("");
@@ -281,13 +281,13 @@ export default function App() {
       "La pipeline non risponde."
     )
       .then(({ data }) => {
-        const list = (data as Pipeline[]) ?? [];
+        const list = ((data as Pipeline[]) ?? []).filter(p => p.id !== archivedPipelineId);
         setPipelines(list);
         const saved = navigationKey ? readNavigation(`${navigationKey}:pipeline:${clientId}`) : null;
         setPipelineId((prev) => (list.find((p) => p.id === prev) ? prev : list.find((p) => p.id === saved)?.id ?? list[0]?.id ?? null));
       })
       .catch((reason) => setWorkspaceError(reason instanceof Error ? reason.message : "Pipeline non disponibile."));
-  }, [clientId, navigationKey]);
+  }, [clientId, navigationKey, archivedPipelineId]);
 
   if (!isSupabaseConfigured) {
     return <div className="center-msg">Configurazione mancante. Imposta <b>VITE_SUPABASE_URL</b> e <b>VITE_SUPABASE_ANON_KEY</b> nelle variabili d’ambiente di Vercel.</div>;
@@ -337,14 +337,12 @@ export default function App() {
 
   const currentClient = clients.find((c) => c.id === clientId) ?? null;
   const currentPipeline = pipelines.find((p) => p.id === pipelineId) ?? null;
-  const boardPipelines = hideCauzione ? pipelines.filter(p => p.id !== archivedPipelineId) : pipelines;
-  const boardPipeline = boardPipelines.find(p => p.id === pipelineId) ?? boardPipelines[0] ?? null;
-  const displayedPipelines = tab === "board" ? boardPipelines : pipelines;
+  const boardPipeline = currentPipeline ?? pipelines[0] ?? null;
   const headerTools = !isSetter && !["editorial", "contracts", "personal", "team", "setter", "databaseLeads"].includes(tab) ? (
     <div className="section-global-tools">
-      {displayedPipelines.length > 1 && ["board", "sales", "tasks"].includes(tab) && (
+      {pipelines.length > 1 && ["board", "sales", "tasks"].includes(tab) && (
         <select className="select" value={(tab === "board" ? boardPipeline?.id : pipelineId) ?? ""} onChange={(e) => setPipelineId(e.target.value)} title="Scegli la pipeline">
-          {displayedPipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       )}
       <div className="search-wrap"><div className="search"><span>⌕</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca lead…" /></div>
@@ -354,6 +352,7 @@ export default function App() {
   ) : null;
 
   return (
+    <HiddenPipeline.Provider value={archivedPipelineId}>
     <div className={`app theme-premium platform-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand" aria-label="Estetica Premium"><div className="brand-logo">EP</div></div>
@@ -464,5 +463,6 @@ export default function App() {
         </Suspense></ModuleBoundary></div>
       </main>
     </div>
+    </HiddenPipeline.Provider>
   );
 }

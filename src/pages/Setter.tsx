@@ -1,3 +1,4 @@
+import { useHiddenPipeline, excludeArchived } from "../pipelineVisibility";
 import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDraggable, useDroppable,
   useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
@@ -557,6 +558,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
 
 function AssignmentDialog({ clientId, staff, onClose, onSaved }: { clientId: string; staff: Staff[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const formId = useId();
+  const hidden = useHiddenPipeline();
   const [term, setTerm] = useState("");
   const [choices, setChoices] = useState<LeadChoice[]>([]);
   const [lead, setLead] = useState("");
@@ -572,14 +574,14 @@ function AssignmentDialog({ clientId, staff, onClose, onSaved }: { clientId: str
     if (query.length < 2) { setChoices([]); return; }
     let active = true;
     const timer = window.setTimeout(() => {
-      withTimeout(supabase.from("leads").select("id,name,phone").eq("client_id", clientId)
+      withTimeout(excludeArchived(supabase.from("leads").select("id,name,phone").eq("client_id", clientId), hidden)
         .or(leadSearchFilter(query, ["name", "phone"])).order("name").limit(40)).then(({ data, error }) => {
         if (error) throw error;
         if (active) setChoices(data ?? []);
       }).catch(reason => { if (active) setMessage(errorMessage(reason)); });
     }, 240);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [clientId, term]);
+  }, [clientId, term, hidden]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();

@@ -1,3 +1,4 @@
+import { useHiddenPipeline } from "../pipelineVisibility";
 import "../calendar-appointments.css";
 import LeadDateTimePicker from "../LeadDateTimePicker";
 import { AppointmentOutcomeChoices, AppointmentTime } from "../AppointmentFields";
@@ -56,6 +57,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const [confirmationClosingId, setConfirmationClosingId] = useState<string>();
   const [previousOutcomeKey, setPreviousOutcomeKey] = useState<string>();
   const saveOutcomeLock = useRef(false);
+  const hidden = useHiddenPipeline();
   const [tasks, setTasks] = useState<SalesTask[]>([]); const [leads, setLeads] = useState<Lead[]>([]); const [stages, setStages] = useState<Stage[]>([]); const [google, setGoogle] = useState<GoogleEvent[]>([]);
   const [selected, setSelected] = useState<Selected | null>(null); const [createOpen, setCreateOpen] = useState(false); const [editingEvent, setEditingEvent] = useState(false); const [weekStart, setWeekStart] = useState(() => monday(new Date()));
   const [title, setTitle] = useState(""); const [startsAt, setStartsAt] = useState(""); const [durationOverride, setDurationOverride] = useState<number | null>(null); const [note, setNote] = useState(""); const [leadId, setLeadId] = useState(""); const [appointmentType, setAppointmentType] = useState<AppointmentType>("discovery"); const [audienceOverride, setAudienceOverride] = useState<AppointmentAudience | null>(null);
@@ -110,7 +112,8 @@ export default function Calendar({ client, meName, userId, admin = false, header
   }, [client.id, showOwnerCalendar, weekEnd, weekStart]);
   useEffect(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]);
   const leadById = useMemo(() => new Map(leads.map((lead) => [lead.id, lead])), [leads]);
-  const matchingLeads = useMemo(() => calendarLeadMatches(leads, leadQuery), [leads, leadQuery]);
+  const activeLeads = useMemo(() => hidden ? leads.filter(l => l.pipeline_id !== hidden) : leads, [leads, hidden]);
+  const matchingLeads = useMemo(() => calendarLeadMatches(activeLeads, leadQuery), [activeLeads, leadQuery]);
   const selectedLead = selected?.kind === "crm" && selected.task.lead_id ? leadById.get(selected.task.lead_id) ?? selected.lead : null;
   async function showAppointmentWeek(start: Date) {
     const week = monday(start);
@@ -317,7 +320,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
     openCreate(undefined, { type: "demo", title: appointmentSubject(task), startsAt: start, confirmationClosingId: closingId });
   }
 
-  const calendarTasks = tasks.filter(task => task.appointment_status !== "cancelled" && (task.appointment_type || task.confirmation_for || !task.completed_at));
+  const calendarTasks = tasks.filter(task => (!hidden || !task.lead_id || leadById.get(task.lead_id)?.pipeline_id !== hidden) && task.appointment_status !== "cancelled" && (task.appointment_type || task.confirmation_for || !task.completed_at));
   const visibleTasks = admin && userId === ETTORE_ID
     ? calendarTasks.filter(task => !isGiovanniSetting(task))
     : calendarTasks;
@@ -407,7 +410,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
     {loading && <span className="calendar-loading" role="status">Caricamento appuntamenti…</span>}
     <CalendarSchedule days={days} events={displayEvents} onCreate={openCreate} view={view} onViewChange={setView} />
     {!saleError && googleSales.some(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()) && <details className="panel google-sales-pending"><summary>Vendite Google registrate · questa settimana</summary>{googleSales.filter(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()).map(s => <div className="google-sale-row" key={s.id}><div><b>{s.contact_name}</b><small>{formatDateTime(s.starts_at)} · {saleOutcomes[s.outcome]}</small></div><button className="btn" onClick={() => { setSelected(null); setSaleRecord(s); setSaleOpen(true); }}>Apri esito</button></div>)}</details>}
-    {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal clientId={client.id} event={selected?.kind === "google" ? selected.event : undefined} sale={saleRecord || (selected?.kind === "google" ? googleSales.find(s => s.google_key === googleSaleKey(selected.event)) : undefined)} leads={leads} admin={admin} onClose={() => { setSaleOpen(false); setSaleRecord(null); }} onSaved={async warning => { setSaleOpen(false); setSaleRecord(null); setSelected(null); await load(); setSyncNotice(warning || ""); }} />}
+    {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal clientId={client.id} event={selected?.kind === "google" ? selected.event : undefined} sale={saleRecord || (selected?.kind === "google" ? googleSales.find(s => s.google_key === googleSaleKey(selected.event)) : undefined)} leads={activeLeads} admin={admin} onClose={() => { setSaleOpen(false); setSaleRecord(null); }} onSaved={async warning => { setSaleOpen(false); setSaleRecord(null); setSelected(null); await load(); setSyncNotice(warning || ""); }} />}
     {selected && !saleOpen && <EventDetailsModal onSale={() => setSaleOpen(true)} saleDisabled={!!saleError} hasSale={selected.kind === "google" && googleSales.some(s => s.google_key === googleSaleKey(selected.event))}  selected={selected.kind === "crm" ? { ...selected, lead: selectedLead } : selected} editing={editingEvent} title={editTitle} startsAt={editStartsAt} note={editNote} error={editError} busy={busy} onClose={() => { setSelected(null); setEditingEvent(false); }} onEdit={beginEdit} onCancelEdit={() => setEditingEvent(false)} onTitle={setEditTitle} onStartsAt={setEditStartsAt} onNote={setEditNote} onSave={() => void saveEventChanges()} onDelete={() => void deleteSelected()} onBookClosing={bookClosingFromDiscovery} onBookConfirmation={openConfirmationCall} onOutcome={setAppointmentOutcome} canRecordClosingRevenue={admin} canMarkConfirmationLost={!!selectedLead && Boolean(stages.some(stage => stage.pipeline_id === selectedLead.pipeline_id && stage.id !== selectedLead.stage_id && stage.name.trim().toUpperCase() === "LOST"))} onSync={canSyncSelected && selected.kind === "crm" && (!selected.task.google_event_id || isOwnerManagedDiscovery(selected.task) || selectedGoogleTimeMismatch) ? () => void syncSelected() : undefined} />}
     {showOwnerCalendar && ownerEvent && <div className="calendar-modal-overlay" role="presentation" onClick={() => setOwnerEvent(null)}>
       <section className="calendar-modal calendar-event-modal calendar-appointment-dialog" role="dialog" aria-modal="true"

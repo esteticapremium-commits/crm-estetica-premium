@@ -1,3 +1,5 @@
+import { findDeposit, transferDeposit } from "../depositTransfer";
+import { useHiddenPipeline } from "../pipelineVisibility";
 import SalesSetterHandoff from "./SalesSetterHandoff";
 import { awaitingOutcome } from "../appointmentWork";
 import { AppointmentOutcomeChoices, AppointmentTime } from "../AppointmentFields";
@@ -217,6 +219,7 @@ export default function LeadModal({
     }
     return () => { active = false; };
   }, [admin]);
+  const hidden = useHiddenPipeline();
   const originalPipelineId = lead?.pipeline_id ?? pipelineId ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState(originalPipelineId);
   const [availablePipelines, setAvailablePipelines] = useState<Pipeline[]>([]);
@@ -229,12 +232,12 @@ export default function LeadModal({
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error) setPipelineError("Impossibile caricare le pipeline. Riapri la scheda per riprovare.");
-        else setAvailablePipelines((data ?? []) as Pipeline[]);
+        else setAvailablePipelines(((data ?? []) as Pipeline[]).filter(p => p.id !== hidden || p.id === originalPipelineId));
       }).catch(() => {
         if (!cancelled) setPipelineError("Impossibile caricare le pipeline. Riapri la scheda per riprovare.");
       });
     return () => { cancelled = true; };
-  }, [lead?.client_id, clientId]);
+  }, [lead?.client_id, clientId, hidden, originalPipelineId]);
   const [name, setName] = useState(lead?.name ?? "");
   const [phone, setPhone] = useState(lead?.phone ?? "");
   const [email, setEmail] = useState(lead?.email ?? "");
@@ -738,6 +741,36 @@ export default function LeadModal({
     if (result.error) return setErr("Registrazione non eliminata: " + result.error.message);
     setActivityHistory((current) => current.filter((item) => item.id !== activity.id));
     onUpdated?.();
+  }
+
+  const [deposit, setDeposit] = useState<SalesRevenueEvent | null>(null);
+  const canTransferDeposit = admin && hidden && lead && lead.pipeline_id !== hidden && lead.email &&
+    currentStageName === "CLOSED" && stageId === lead.stage_id && Number(lead.value) > 0 &&
+    !paymentsLoading && !paymentsError && !payments.length && !revenueAmount;
+  async function checkDeposit(commit: boolean) {
+    if (!canTransferDeposit || !lead || !hidden || revenueLock.current) return;
+    revenueLock.current = true;
+    setBusy(true); setRevenueError(""); setRevenueSaved("");
+    try {
+      if (!commit) {
+        const match = await findDeposit(supabase, hidden, lead);
+        setDeposit(match);
+        if (!match) setRevenueError("Nessuna cauzione univoca con stesso nome, email e importo.");
+        return;
+      }
+      if (!deposit) return;
+      await transferDeposit(supabase, hidden, lead, deposit, meName || "Amministratore");
+      setDeposit(null);
+      setRevenueSaved("Cauzione attribuita a oggi. La data originale è nella nota del pagamento.");
+      await reloadPayments();
+      onUpdated?.();
+    } catch (error) {
+      setDeposit(null);
+      setRevenueError(error instanceof Error ? error.message : "Impossibile verificare la cauzione.");
+      await reloadPayments();
+    } finally {
+      revenueLock.current = false; setBusy(false);
+    }
   }
 
   async function recordRevenue() {
@@ -1566,6 +1599,12 @@ export default function LeadModal({
               <button className="btn primary tracker-save" type="button" disabled={busy || !revenueAmount} onClick={() => void recordRevenue()}>{busy ? "Registrazione…" : "Registra incasso"}</button>
             </div>
           )}
+            {canTransferDeposit && (deposit ? <div className="notice">
+              <p>Attribuire a {lead.name} la cauzione di {deposit.amount} € del {romeStamp(deposit.occurred_at)}?
+                L’incasso passa dal mese originale a oggi. Il totale complessivo resta invariato.</p>
+              <button className="btn primary" type="button" disabled={busy} onClick={() => void checkDeposit(true)}>Attribuisci la cauzione a oggi</button>
+              <button className="btn" type="button" disabled={busy} onClick={() => setDeposit(null)}>Annulla</button>
+            </div> : <button className="btn small" type="button" disabled={busy} onClick={() => void checkDeposit(false)}>Cerca cauzione storica</button>)}
 <h4>Pagamenti registrati</h4>{!paymentsLoading && !paymentsError && payments.length > 0 && <p><b>Totale incassato: {payments.filter(p => p.status === "collected").reduce((sum,p) => sum + Number(p.amount),0).toLocaleString("it-IT", {style:"currency",currency:"EUR"})}</b></p>}{paymentsLoading ? <p>Caricamento pagamenti…</p> : paymentsError ? <p role="alert">{paymentsError}</p> : payments.length ? payments.map((payment) => <div className="lead-payment-row" key={payment.id}><b>{payment.amount.toLocaleString("it-IT", {style:"currency", currency:"EUR"})}</b><span>{appointmentStamp(payment.occurred_at)} · {payment.status === "collected" ? "Incassato" : payment.status === "cancelled" ? "Annullato" : "Previsto"}</span><small>{payment.created_by} {payment.note}</small></div>) : <p>Nessun pagamento visibile per questo lead.</p>}</section>
           <section hidden={isNew || section !== "contracts"}>
           {!isNew && (
