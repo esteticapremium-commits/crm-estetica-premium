@@ -16,19 +16,20 @@ export function AppointmentTime({ type, value, disabled, onChange, revealPanel, 
   </div>;
 }
 
-export function AppointmentOutcomeChoices({ type, value, disabled, beforeStart = false, onChange }: {
-  type: AppointmentType | "confirmation"; value?: AppointmentOutcome | ""; disabled?: boolean; beforeStart?: boolean; onChange: (value: AppointmentOutcome) => void;
+export function AppointmentOutcomeChoices({ type, value, discoveryBooked, disabled, beforeStart = false, onChange }: {
+  type: AppointmentType | "confirmation"; discoveryBooked?: boolean; value?: AppointmentOutcome | ""; disabled?: boolean; beforeStart?: boolean; onChange: (value: AppointmentOutcome) => void;
 }) {
   const choices = beforeStart ? ["no_show"] as const : allowedOutcomes(type);
   return <div className="lead-appointment-actions" role="group" aria-label="Esito della call">
     {choices.map(outcome => <button
       key={outcome}
+      data-booked={discoveryBooked && outcome === "answered" || undefined}
       className={`btn small${value === outcome ? " primary" : ""}`}
       type="button"
       disabled={disabled}
       data-outcome={outcome}
       aria-pressed={value === outcome}
       onClick={() => onChange(outcome)}
-    >{outcome === "no_show" && (type === "setting" || type === "discovery") ? "Disdetta" : beforeStart ? "No-show preannunciato" : type === "setting" && outcome === "no_answer" ? "Non risponde" : labels[outcome]}</button>)}
+    >{discoveryBooked && outcome === "answered" ? "Discovery prenotata" : outcome === "no_show" && (type === "setting" || type === "discovery") ? "Disdetta" : beforeStart ? "No-show preannunciato" : type === "setting" && outcome === "no_answer" ? "Non risponde" : labels[outcome]}</button>)}
   </div>;
 }

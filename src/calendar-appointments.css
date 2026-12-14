@@ -430,3 +430,8 @@
   .theme-premium .calendar-page .schedule-agenda header button span { display: none; }
   .theme-premium .calendar-page .schedule-agenda .schedule-event { padding: 9px; }
 }
+.theme-premium.platform-shell .calendar-appointment-dialog button[data-booked="true"][aria-pressed="true"] {
+  color: white;
+  background: #176044;
+  border-color: #176044;
+}

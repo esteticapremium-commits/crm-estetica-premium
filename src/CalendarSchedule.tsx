@@ -88,7 +88,8 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
       return { ...event, start, end: Math.min(1440, Math.max(start + 30, end)) };
     }));
     const lanes = Math.max(1, ...placed.map(event => event.columns));
-    return { day, date, dailyEvents, placed, lanes, minWidth: Math.max(152, lanes * 112) };
+    const badgeWidth = placed.map(event => (event.badge?.split(" · ")[0].length || 0) > 16 ? 174 * event.columns : 0);
+    return { day, date, dailyEvents, placed, lanes, minWidth: Math.max(152, lanes * 112, ...badgeWidth) };
   });
   const todaySchedule = week.find(day => day.day === today);
   const nowMinute = todaySchedule ? romeMinutes(nowIso) : null;

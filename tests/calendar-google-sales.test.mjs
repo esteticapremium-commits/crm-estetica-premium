@@ -150,3 +150,47 @@ test("rinvio senza data e disdetta conservano nota e prenotazione, senza call, i
   assert.equal(sales.suggestedType({summary:"Follow-up post closing"}),"follow_up");
   assert.equal(sales.suggestedType({summary:"Evento privato"}),"");
 });
+
+const { settingsWithDiscovery } = fixture("calendarOutcomes.ts");
+const setting = { id:"call", lead_id:"one", appointment_type:"setting", appointment_outcome:"answered",
+  appointment_status:"held", due_at:"2026-12-14T10:00:00Z" };
+const discovery = { id:"disco", lead_id:"one", appointment_type:"discovery", appointment_status:"scheduled",
+  due_at:"2026-12-22T11:00:00Z", created_at:"2026-12-14T10:12:00Z" };
+const source = { details:{ task_id:"disco", source_outcome_key:"appointment:call:outcome" } };
+
+test("la setting diventa Discovery prenotata in verde anche con discovery fuori settimana", () => {
+  const later = {...setting, id:"second", due_at:"2026-12-14T10:05:00Z"};
+  const booked = settingsWithDiscovery([setting,later,discovery],[source],[]);
+  assert.deepEqual([...booked],["call"]);
+  const result = crmResult(setting,booked.has(setting.id));
+  assert.deepEqual(result,{state:"held",label:"Discovery prenotata"});
+  assert.equal(crmResult(later,booked.has(later.id)).label,"Ha risposto");
+  for (const compact of [true,false]) {
+    const html = renderToStaticMarkup(createElement(EventButton,{compact,event:{
+      at:setting.due_at,title:"Centro",kind:"crm",subtitle:"Setting · "+result.label,state:result.state,badge:result.label,
+    }}));
+    assert.match(html,/data-state="held"/);
+    assert.match(html,/>Discovery prenotata<\/span>/);
+  }
+});
+
+test("discovery manuale o Google solo sull’ultima setting dello stesso lead precedente alla prenotazione", () => {
+  const old = {...setting,id:"old",due_at:"2026-12-14T09:00:00Z"};
+  const after = {...setting,id:"after",due_at:"2026-12-14T11:00:00Z"};
+  const calls = [old,setting,after];
+  assert.deepEqual([...settingsWithDiscovery([...calls,discovery],[],[])],["call"]);
+  const google = {...sale,starts_at:discovery.due_at,booked_at:discovery.created_at};
+  assert.deepEqual([...settingsWithDiscovery(calls,[],[google])],["call"]);
+  assert.equal(settingsWithDiscovery(calls,[],[{...google,outcome:"excluded"}]).size,0);
+  assert.equal(settingsWithDiscovery(calls,[],[{...google,lead_id:"two"}]).size,0);
+});
+
+test("una disdetta, un altro lead o un esito negativo non mostrano una discovery prenotata", () => {
+  for (const patch of [{appointment_status:"cancelled"},{appointment_status:"no_show"},{lead_id:"other"},{appointment_type:"demo"}]) {
+    assert.equal(settingsWithDiscovery([setting,{...discovery,...patch}],[source],[]).size,0);
+  }
+  assert.equal(settingsWithDiscovery([setting],[],[]).size,0);
+  const negative = {...setting,appointment_outcome:"not_interested"};
+  assert.equal(settingsWithDiscovery([negative,discovery],[source],[]).size,0);
+  assert.equal(crmResult(negative,true).state,"negative");
+});
