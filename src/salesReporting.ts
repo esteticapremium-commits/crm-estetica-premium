@@ -33,7 +33,7 @@ export function linkedAppointmentRates(
   const discoveryMatches = new Set<string>();
   const replyMatches = new Set<string>();
   for (const booking of activities) {
-    if (booking.call_type === "client") continue;
+    if (booking.call_type === "client" || booking.details?.calendly_inactive === true) continue;
     const bookingTime = Date.parse(activityTimestamp(booking));
     if (booking.event_type === "demo_booked" && typeof booking.details?.source_outcome_key === "string") {
       const source = discoveryByKey.get(booking.details.source_outcome_key);

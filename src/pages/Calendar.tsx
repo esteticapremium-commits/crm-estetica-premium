@@ -11,7 +11,7 @@ import { salesPages } from "../salesReportingData";
 import { calendarLeadMatches } from "../calendarLayout";
 import { loadGoogleSales } from "../googleSalesData";
 import GoogleSaleModal from "../GoogleSaleModal";
-import { calendarClosingRevenueKey, saleStatus, type GoogleSale } from "../googleSales";
+import { calendarClosingRevenueKey, googleSaleKey, saleStatus, type GoogleSale } from "../googleSales";
 import CalendarSchedule, { type CalendarView, type DisplayEvent } from "../CalendarSchedule";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withTimeout } from "../async";
@@ -22,6 +22,7 @@ import { defaultAudience } from "../salesKpi";
 import { APPOINTMENT_DURATION, APPOINTMENT_LABELS, APPOINTMENT_SHORT_LABELS, CONFIRMATION_LABEL, CONFIRMATION_MINUTES, GIOVANNI_ID, appointmentSubject, bookConfirmationCall, canReopenSettingForReschedule, confirmationBookingClosingId, createAppointment, deleteAppointment, isAppointmentClosed, isGiovanniSetting, isOwnerManagedDiscovery, outcomeKey, recordAppointmentOutcome, retryAppointmentSync, updateAppointment, usesOwnerDiscoveryCalendar, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
 
 import { AppointmentFacts, GoogleAppointmentFacts, formatDateTime } from "../CalendarAppointmentFacts";
+import { matchCalendly, type BookingRow } from "../calendlyDiscovery";
 import { googleAppointment, indexCalendarSales } from "../calendarSales";
 const monday = (value: Date) => { const date = new Date(value); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - ((date.getDay() + 6) % 7)); return date; };
 const localDateTime = (date: Date) => { const pad = (n: number) => String(n).padStart(2, "0"); return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`; };
@@ -54,6 +55,9 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const [callsWithNextStep, setCallsWithNextStep] = useState(new Set<string>());
   const [bookingError, setBookingError] = useState(false);
   const [googleSales, setGoogleSales] = useState<GoogleSale[]>([]);
+  const ownerSync = admin && userId === ETTORE_ID && client.id === "fae0d66c-0e93-4e5e-b6f1-82ad0c47674c";
+  const [proposals, setProposals] = useState(new Map<string, string>());
+  const [linkFailed, setLinkFailed] = useState(false);
   const [saleRecord, setSaleRecord] = useState<GoogleSale | null>(null);
   const [saleOpen, setSaleOpen] = useState(false);
   const [googleRefreshFailed, setGoogleRefreshFailed] = useState(false);
@@ -80,9 +84,16 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const days = useMemo(() => Array.from({ length: 7 }, (_, index) => { const date = new Date(weekStart); date.setDate(date.getDate() + index); return date; }), [weekStart]);
   const loadVersion = useRef(0);
   const [loading, setLoading] = useState(false);
+  const readSchedule = useCallback(() => withTimeout(Promise.all([
+      supabase.from("sales_tasks").select("*").eq("client_id", client.id)
+        .gte("due_at", weekStart.toISOString()).lt("due_at", weekEnd.toISOString()).order("due_at"),
+      supabase.from("stages").select("*").eq("client_id", client.id),
+      loadGoogleSales(client.id),
+    ])), [client.id, weekStart, weekEnd]);
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     setLoading(true); setError(null); setGoogleRefreshFailed(false);
+    setProposals(new Map()); setLinkFailed(false);
     setLeadLoading(true); setLeadLoadError(false);
     void withTimeout(salesPages<Lead>("leads", client.id)).then(
       data => {
@@ -93,12 +104,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       },
     );
     try {
-    const [taskResult, stageResult, saleResult] = await withTimeout(Promise.all([
-      supabase.from("sales_tasks").select("*").eq("client_id", client.id)
-        .gte("due_at", weekStart.toISOString()).lt("due_at", weekEnd.toISOString()).order("due_at"),
-      supabase.from("stages").select("*").eq("client_id", client.id),
-      loadGoogleSales(client.id),
-    ]));
+    const [taskResult, stageResult, saleResult] = await readSchedule();
     if (version !== loadVersion.current) return;
     const failure = taskResult.error || stageResult.error;
     if (failure) throw new Error(failure.message);
@@ -124,11 +130,11 @@ export default function Calendar({ client, meName, userId, admin = false, header
     } catch (reason) {
       if (version === loadVersion.current) { setGoogle([]); setError(`Calendario non aggiornato completamente: ${reason instanceof Error ? reason.message : "errore di connessione"}. Riprova con Aggiorna.`); }
     } finally { if (version === loadVersion.current) setLoading(false); }
-  }, [client.id, showOwnerCalendar, weekEnd, weekStart]);
+  }, [client.id, showOwnerCalendar, weekEnd, weekStart, readSchedule]);
   useEffect(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]);
   // Refresh external bookings when returning from Calendly, without replacing an open form.
   useEffect(() => {
-    if (selected || createOpen || saleOpen || loading || !googleCalendarConfigured()) return;
+    if (selected || ownerEvent || createOpen || saleOpen || loading || leadLoading || !googleCalendarConfigured()) return;
     let active = true;
     let refreshing = false;
     const refresh = async () => {
@@ -136,9 +142,31 @@ export default function Calendar({ client, meName, userId, admin = false, header
       refreshing = true;
       const version = loadVersion.current;
       try {
+        // Mantieni visibile l'ultima settimana completa durante l'aggiornamento.
+        // Pubblica insieme Google e CRM solo se la vista è ancora la stessa.
         if (!await ensureGoogleCalendarConnection() || !active) return;
-        const events = await listGoogleCalendarEvents(weekStart, weekEnd);
-        if (active && version === loadVersion.current) { setGoogle(events); setGoogleRefreshFailed(false); }
+        const [events, crm] = await Promise.all([
+          listGoogleCalendarEvents(weekStart, weekEnd),
+          ownerSync ? Promise.all([readSchedule(), withTimeout(salesPages<Lead>("leads", client.id))]) : null,
+        ]);
+        if (!active || version !== loadVersion.current || document.hidden) return;
+        if (crm) {
+          const [[taskResult, stageResult, saleResult], contacts] = crm;
+          if (taskResult.error || stageResult.error || saleResult.error) throw new Error("Calendario incompleto");
+          const weekTasks = (taskResult.data || []) as SalesTask[];
+          const booked = await calendarBookings(client.id, weekStart, weekTasks, saleResult.data);
+          if (!active || version !== loadVersion.current || document.hidden) return;
+          setCallsWithNextStep(booked);
+          setBookingError(false);
+          setTasks(weekTasks);
+          setStages((stageResult.data || []) as Stage[]);
+          setGoogleSales(saleResult.data);
+          setLeads(contacts);
+          setLeadLoadError(false);
+          setSaleError(null);
+        }
+        setGoogle(events);
+        setGoogleRefreshFailed(false);
       } catch {
         if (active && version === loadVersion.current) setGoogleRefreshFailed(true);
       } finally { refreshing = false; }
@@ -150,9 +178,52 @@ export default function Calendar({ client, meName, userId, admin = false, header
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [weekStart, weekEnd, selected, createOpen, saleOpen, loading]);
+  }, [client.id, weekStart, weekEnd, selected, ownerEvent, createOpen, saleOpen, loading, leadLoading, ownerSync, readSchedule]);
   const leadById = useMemo(() => new Map(leads.map((lead) => [lead.id, lead])), [leads]);
   const activeLeads = useMemo(() => hidden ? leads.filter(l => l.pipeline_id !== hidden) : leads, [leads, hidden]);
+  useEffect(() => {
+    if (!ownerSync || !google.some(e => /\bcalendly\.com\b/i.test(e.description || "")) || loading || leadLoading || leadLoadError || saleError || selected || saleOpen || createOpen) return;
+    let active = true;
+    const version = loadVersion.current;
+    const valid = () => active && version === loadVersion.current;
+    async function reconcile() {
+      const { data, error } = await withTimeout(supabase.from("lead_activities")
+        .select("lead_id,scheduled_at,details").eq("client_id", client.id)
+        .eq("event_type", "discovery_booked").like("event_key", "whatsapp:calendly:%")
+        .gte("scheduled_at", weekStart.toISOString()).lt("scheduled_at", weekEnd.toISOString())
+        .order("id").limit(501));
+      if (!valid()) return;
+      if (error || !data || data.length > 500) throw new Error("Prenotazioni incomplete");
+      const matches = matchCalendly(google, data as BookingRow[], activeLeads, googleSales, tasks);
+      setProposals(new Map(matches.map(m => [m.event.id, m.lead.id])));
+      const linked = new Map<string, GoogleSale>();
+      let failed = false;
+      for (const {event, invitee, automatic} of matches) {
+        if (!valid()) return;
+        if (!automatic) continue;
+        const { data: saved, error: issue } = await withTimeout(supabase.rpc("link_calendly_google", {
+          p_client_id: client.id, p_invitee: invitee, p_google_key: googleSaleKey(event),
+          p_event_id: event.id, p_starts_at: event.start!.dateTime,
+        }));
+        if (!valid()) return;
+        if (issue || !saved?.id) { failed = true; continue; }
+        linked.set(saved.id, saved as GoogleSale);
+      }
+      if (!valid()) return;
+      if (linked.size) {
+        const merged = [...googleSales.filter(s => !linked.has(s.id)), ...linked.values()];
+        const booked = await calendarBookings(client.id, weekStart, tasks, merged).catch(() => null);
+        if (!valid()) return;
+        if (booked) setCallsWithNextStep(booked);
+        setBookingError(booked === null);
+        setGoogleSales(merged);
+      }
+      setLinkFailed(failed);
+    }
+    void reconcile().catch(() => { if (valid()) setLinkFailed(true); });
+    return () => { active = false; };
+  }, [ownerSync, google, loading, leadLoading, leadLoadError, saleError, selected, saleOpen, createOpen,
+      client.id, weekStart, weekEnd, activeLeads, googleSales, tasks]);
   const matchingLeads = useMemo(() => calendarLeadMatches(activeLeads, leadQuery), [activeLeads, leadQuery]);
   const selectedLead = selected?.kind === "crm" && selected.task.lead_id ? leadById.get(selected.task.lead_id) ?? selected.lead : null;
   async function showAppointmentWeek(start: Date) {
@@ -438,7 +509,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       </details>
     </header>
     {error && <div className="notice err" role="alert">{error}</div>}
-    {googleRefreshFailed && <div className="notice warn" role="status">Google Calendar non aggiornato. Riprova da Opzioni → Aggiorna.</div>}
+    {linkFailed && <div className="notice warn" role="status">Collegamento Calendly incompleto. Aggiorna il calendario o verifica manualmente la scheda della discovery.</div>}
     {syncNotice && <div className="notice warn" role="status">{syncNotice}</div>}
     {saleError && <div className="notice err" role="alert">{saleError}</div>}
     {showOwnerCalendar && ownerCalendarError && <div className="notice warn" role="status">Calendario di Ettore temporaneamente non disponibile.</div>}
@@ -446,8 +517,9 @@ export default function Calendar({ client, meName, userId, admin = false, header
     {leadLoadError && <div className="notice warn" role="status">La ricerca lead non è disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {loading && <span className="calendar-loading" role="status">Caricamento appuntamenti…</span>}
     <CalendarSchedule days={days} events={displayEvents} onCreate={openCreate} view={view} onViewChange={setView} />
+    {googleRefreshFailed && <div className="notice warn" role="status">Calendario non aggiornato. Rimane visibile l’ultima versione disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {!saleError && googleSales.some(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()) && <details className="panel google-sales-pending"><summary>Vendite Google registrate · questa settimana</summary>{googleSales.filter(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()).map(s => <div className="google-sale-row" key={s.id}><div><b>{s.contact_name}</b><small>{formatDateTime(s.starts_at)} · {saleStatus(s)}</small></div><button className="btn" onClick={() => { setSelected(null); setSaleRecord(s); setSaleOpen(true); }}>Apri esito</button></div>)}</details>}
-    {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal clientId={client.id} event={selected?.kind === "google" ? selected.event : undefined} sale={saleRecord || selectedSale} leads={activeLeads} admin={admin} onClose={() => { setSaleOpen(false); setSaleRecord(null); }} onSaved={async (warning, saved) => {
+    {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal bookingLeadId={selected?.kind === "google" ? proposals.get(selected.event.id) : undefined} clientId={client.id} event={selected?.kind === "google" ? selected.event : undefined} sale={saleRecord || selectedSale} leads={activeLeads} admin={admin} onClose={() => { setSaleOpen(false); setSaleRecord(null); }} onSaved={async (warning, saved) => {
         setSaleOpen(false); setSaleRecord(null); setSelected(null);
         setGoogleSales(current => [...current.filter(row => row.id !== saved.id), saved]);
         await load();

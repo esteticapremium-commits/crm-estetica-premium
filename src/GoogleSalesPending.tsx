@@ -1,4 +1,4 @@
-import { loadGoogleSales } from "./googleSalesData";
+import { loadGoogleActions } from "./googleSalesData";
 import { useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
 import { withTimeout } from './async';
@@ -11,7 +11,7 @@ export default function GoogleSalesPending({clientId, admin, onOpenCalendar}: {c
   const [error,setError]=useState(''); const [loading,setLoading]=useState(true);
   useEffect(()=>{let active=true;setLoading(true);setError('');
     void withTimeout(Promise.all([
-      loadGoogleSales(clientId),
+      loadGoogleActions(clientId),
       supabase.from('leads').select('*').eq('client_id',clientId),
     ])).then(([r,l])=>{if(!active)return;if(r.error||l.error)throw new Error(r.error?.message||l.error?.message);setRows((r.data||[]) as GoogleSale[]);setLeads((l.data||[]) as Lead[]);})
       .catch(()=>{if(active)setError('Appuntamenti Google commerciali non disponibili. Riprova ad aggiornare.');}).finally(()=>{if(active)setLoading(false);});

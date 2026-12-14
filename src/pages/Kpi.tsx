@@ -1,8 +1,9 @@
+import { appointmentForecast, currentBookings, type ForecastAppointment } from "../calendlyRebooking";
 import { linkedAppointmentRates } from "../salesReporting";
 import { addDays, calculateKpiRows, isCallActivity, isHeldDiscovery, phoneAttempts, sumRows, kpiActivityDate, type DailyKpi, type EvidenceKind } from "../salesKpiRows";
 import { romeDay as dayInRome } from "../dates";
 import { loadSalesKpiSources } from "../salesReportingData";
-import { isGoogleRevenue, undatedReason, type GoogleSale } from "../googleSales";
+import { isGoogleRevenue, type GoogleSale } from "../googleSales";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../supabaseClient";
 import { withTimeout } from "../async";
@@ -13,8 +14,6 @@ type ChannelFilter = "all" | ReturnType<typeof normalizedLeadSource>;
 type RangePreset = "today" | "yesterday" | "7" | "14" | "30" | "month" | "custom";
 type ForecastPreset = "tomorrow" | "day_after" | "week" | "7" | "30" | "custom";
 type ForecastOrder = "asc" | "desc";
-
-type ForecastAppointment = Omit<SalesTask, "appointment_type"> & { appointment_type?: GoogleSale["appointment_type"] | "setting" | null };
 
 interface ForecastDay {
   day: string;
@@ -100,20 +99,16 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   const [origin, setOrigin] = useState<'all' | 'pipeline' | 'google'>('all');
   const [googleSales, setGoogleSales] = useState<GoogleSale[]>([]);
   const [googleSalesError, setGoogleSalesError] = useState<string | null>(null);
-  const activities = useMemo(() => origin === 'google' ? [] : rawActivities, [origin, rawActivities]);
+  const bookings = useMemo(() => currentBookings(rawActivities, googleSales, origin), [rawActivities, googleSales, origin]);
+  const { activities, externalSales } = bookings;
   const outreach = useMemo(() => origin === 'google' ? [] : rawOutreach, [origin, rawOutreach]);
   const leads = rawLeads;
   const contracts = useMemo(() => origin === 'google' ? [] : rawContracts, [origin, rawContracts]);
   const costs = useMemo(() => origin === 'all' ? rawCosts : [], [origin, rawCosts]);
   const revenue = useMemo(() => rawRevenue.filter(r => origin === 'all' || (origin === 'google') === isGoogleRevenue(r.event_key)), [origin, rawRevenue]);
-  const externalSales = useMemo(() => origin === 'pipeline' ? [] : googleSales.filter(s => s.outcome !== 'excluded' || undatedReason(s)), [origin, googleSales]);
-  const futureAppointments = useMemo(() => [...(origin === 'google' ? [] : rawFutureAppointments), ...externalSales.filter(s => s.outcome === 'pending' || (s.outcome === 'rescheduled' && s.next_action_at)).map(s => ({
-    id: `google-${s.id}`, client_id:s.client_id, lead_id:s.lead_id, title:s.contact_name,
-    due_at:s.outcome === 'rescheduled' ? s.next_action_at! : s.starts_at, assigned_to:s.assigned_to, appointment_type:s.appointment_type,
-    audience:s.revenue_type === 'new' ? 'lead' as const : 'client' as const,
-    appointment_status:'scheduled' as const, description:s.note, is_priority:false,
-    created_by:s.assigned_to, completed_at:null, completed_by:null, created_at:s.booked_at || s.starts_at, updated_at:s.starts_at,
-  }))], [origin, rawFutureAppointments, externalSales]);
+  const futureAppointments = useMemo(() =>
+    appointmentForecast(origin === "google" ? [] : rawFutureAppointments, bookings, leads),
+    [origin, rawFutureAppointments, bookings, leads]);
   const [outreachOpen, setOutreachOpen] = useState(false);
   const [costOpen, setCostOpen] = useState(false);
   const [forecastPreset, setForecastPreset] = useState<ForecastPreset>("week");
@@ -255,11 +250,11 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   const inRange = (day: string) => day >= range.from && day <= range.to;
 
   const { rows, evidence } = useMemo(() => calculateKpiRows({
-    activities, outreach, revenue, externalSales, standalone, range, leads, contracts, costs,
+    activities: rawActivities, outreach, revenue, externalSales: googleSales, standalone, range, leads, contracts, costs,
     dedupGoogle: googleSales, dedupRevenue: rawRevenue, origin, channel, seller, outreachReady,
     activityOwner, sellerMatches, sourceMatches,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [activities, outreach, revenue, externalSales, standalone, range.from, range.to, leads, contracts, costs,
+  }), [rawActivities, outreach, revenue, standalone, range.from, range.to, leads, contracts, costs,
     googleSales, rawRevenue, origin, channel, seller, outreachReady]);
 
   const total = useMemo(() => {

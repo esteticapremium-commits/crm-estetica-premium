@@ -28,7 +28,7 @@ export default function LeadTimeline({lead, stages, activities, notes, contracts
     const query = supabase.from("google_sales_appointments")
       .select("id,starts_at,appointment_type,outcome,qualified,assigned_to,note,early_no_show")
       .eq("client_id", clientId).eq("lead_id", leadId)
-      .in("appointment_type", ["discovery", "demo"]).in("outcome", [...googleSaleHistoryOutcomes, "excluded"])
+      .in("appointment_type", ["discovery", "demo"]).in("outcome", [...googleSaleHistoryOutcomes, "rescheduled", "excluded"])
       .order("starts_at", { ascending: false }).order("id").limit(500);
     void withTimeout(query).then(({ data, error }) => {
       if (error) throw error;
@@ -53,7 +53,7 @@ export default function LeadTimeline({lead, stages, activities, notes, contracts
       id: "google-sale-" + sale.id,
       at: sale.starts_at,
       content: <>
-        <b>{sale.appointment_type === "discovery" ? "Discovery" : "Closing"} · {saleHeld(sale) ? "Svolta" : saleStatus(sale)}</b>
+        <b>{sale.appointment_type === "discovery" ? "Discovery" : "Closing"} · {sale.outcome === "rescheduled" ? "Rimandata" : saleHeld(sale) ? "Svolta" : saleStatus(sale)}</b>
         <small>{romeStamp(sale.starts_at)} · Google Calendar{sale.assigned_to ? " · " + sale.assigned_to : ""}</small>
         {saleHeld(sale) && <small>{saleStatus(sale)}{sale.appointment_type === "discovery" && sale.qualified !== null
           ? (sale.qualified ? " · In target" : " · Fuori target")

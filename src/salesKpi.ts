@@ -25,6 +25,7 @@ export const EVENT_LABELS: Record<string, string> = {
   setting_booked: "Setting fissato",
   discovery_call: "Discovery telefonica",
   discovery_booked: "Discovery fissata",
+  discovery_cancelled: "Discovery annullata",
   demo_booked: "Closing fissata",
   appointment_rescheduled: "Appuntamento spostato",
   appointment_correction: "Esito appuntamento corretto",

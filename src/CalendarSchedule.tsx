@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarState } from "./calendarOutcomes";
 import { romeDay } from "./dates";
 import { compareAgendaTimes, layoutIntervals, nextTimedEvent, romeMinutes } from "./calendarLayout";
@@ -97,6 +97,17 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
   const next = todaySchedule ? nextTimedEvent(todaySchedule.dailyEvents, now) : null;
   const timedEvents = week.flatMap(({ placed }) => placed);
   const startHour = Math.min(8, nowHour ?? 8, ...timedEvents.map(event => Math.floor(event.start / 60)));
+  const viewport = useRef<HTMLDivElement>(null);
+  const lastGrid = useRef<{ week: string; startHour: number }>();
+  const weekKey = week[0]?.day;
+  useLayoutEffect(() => {
+    // Se arriva un evento più mattiniero, mantieni in vista la stessa ora.
+    const grid = viewport.current, previous = lastGrid.current;
+    if (grid && grid.scrollTop > 0 && previous && previous.week === weekKey) {
+      grid.scrollTop += (previous.startHour - startHour) * hourHeight;
+    }
+    lastGrid.current = grid ? { week: weekKey, startHour } : undefined;
+  }, [weekKey, startHour, view]);
   const endHour = Math.max(20, nowHour === null ? 20 : nowHour + 1, ...timedEvents.map(event => Math.ceil(event.end / 60)));
   const hours = Array.from({ length: endHour - startHour + 1 }, (_, index) => startHour + index);
   const positionAt = (minute: number) => (minute / 60 - startHour) * hourHeight;
@@ -120,7 +131,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
         {dailyEvents.map(event => <div key={event.id}><EventButton event={event} /></div>)}
         {!dailyEvents.length && <p className="muted">Nessun appuntamento</p>}
       </section>)}
-    </div> : <div className="schedule-scroll">
+    </div> : <div ref={viewport} className="schedule-scroll" style={{ overflowAnchor: "none" }}>
       <div className="schedule-week" style={weekStyle}>
         <div className="schedule-head">
           <div className="schedule-zone">Roma</div>

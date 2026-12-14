@@ -1,6 +1,7 @@
+import { currentBookings } from "./calendlyRebooking";
 import { romeDay as dayInRome } from "./dates";
 import type { DailyNumbers } from "./dailySales";
-import { firstNewSaleIds, googleSaleMetrics, isCalendarClosingRevenue, isGoogleRevenue, saleHeld, saleStatus, type GoogleSale } from "./googleSales";
+import { firstNewSaleIds, googleSaleMetrics, isCalendarClosingRevenue, isGoogleRevenue, saleHeld, saleStatus, undatedReason, type GoogleSale } from "./googleSales";
 import { activityEventType, activityTimestamp, isHeldClosing } from "./salesKpi";
 import type { Contract, Lead, LeadActivity, SalesCost, SalesOutreachEvent, SalesRevenueEvent, SalesTask } from "./types";
 
@@ -169,6 +170,32 @@ export function dailyReportFromKpi(row: DailyKpi): DailyNumbers {
   };
 }
 
+// Il giorno di prenotazione appartiene all'attività Calendly. Orario effettivo,
+// presenza ed esito appartengono alla vendita Google. Mai unire per sola data.
+function pairDiscoveries(activities: LeadActivity[], sales: GoogleSale[]) {
+  const byId = new Map<string, GoogleSale>();
+  const byTime = new Map<string, GoogleSale | null>();
+  const slot = (lead: string, at: string) => lead + "|" + Date.parse(at);
+  for (const sale of sales) {
+    if (sale.appointment_type !== "discovery" || (sale.outcome === "excluded" && !undatedReason(sale)) || !sale.lead_id) continue;
+    byId.set(sale.id, sale);
+    const key = slot(sale.lead_id, sale.starts_at);
+    byTime.set(key, byTime.has(key) ? null : sale);
+  }
+  const paired = new Set<LeadActivity>();
+  const booked = new Map<string, string>();
+  for (const activity of activities) {
+    if (activity.event_type !== "discovery_booked" || activity.details?.calendly_inactive === true) continue;
+    const id = activity.details?.google_sale_id;
+    const sale = typeof id === "string" ? byId.get(id)
+      : activity.scheduled_at && byTime.get(slot(activity.lead_id, activity.scheduled_at));
+    if (!sale || sale.lead_id !== activity.lead_id || booked.has(sale.id)) continue;
+    paired.add(activity);
+    booked.set(sale.id, activityTimestamp(activity));
+  }
+  return { paired, booked };
+}
+
 export function calculateKpiRows({
   activities, outreach, revenue, externalSales, standalone, range,
   leads = [], contracts = [], costs = [], dedupGoogle = externalSales, dedupRevenue = revenue,
@@ -194,6 +221,8 @@ export function calculateKpiRows({
     !Number.isFinite(Date.parse(range.from)) || !Number.isFinite(Date.parse(range.to)) || range.from > range.to) {
     return { rows: [], evidence: [] };
   }
+  ({activities, externalSales} = currentBookings(activities, externalSales, origin));
+  const { paired, booked } = pairDiscoveries(activities, externalSales);
   const leadById = new Map(leads.map(lead => [lead.id, lead]));
   const currentDay = dayInRome(now);
   const inRange = (day: string) => day >= range.from && day <= range.to;
@@ -283,6 +312,7 @@ export function calculateKpiRows({
   });
 
   activities.forEach((activity) => {
+    if (paired.has(activity)) return;
     const type = activity.event_type || "";
     const fromAppointment = Boolean(taskIdOf(activity));
     // "Fissato" misura il giorno in cui il venditore ha ottenuto
@@ -454,7 +484,8 @@ export function calculateKpiRows({
     }
   });
 
-  externalSales.forEach(sale => {
+  externalSales.forEach(record => {
+    const sale = booked.has(record.id) ? { ...record, booked_at: booked.get(record.id)! } : record;
     if (!sellerMatches(sale.assigned_to) || !sourceMatches(sale.lead_id)) return;
     const eventDay = dayInRome(sale.starts_at);
     const bookingDay = sale.booked_at ? dayInRome(sale.booked_at) : null;

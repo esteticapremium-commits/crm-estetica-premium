@@ -22,12 +22,12 @@ type ClosingChoice = {
   google_event_id?: string;
   booked_at?: string | null;
 };
-export default function GoogleSaleModal({ clientId, event, sale, leads, admin, onClose, onSaved }: {
-  clientId: string; event?: GoogleEvent; sale?: GoogleSale; leads: Lead[]; admin: boolean;
+export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, leads, admin, onClose, onSaved }: {
+  clientId: string; bookingLeadId?: string; event?: GoogleEvent; sale?: GoogleSale; leads: Lead[]; admin: boolean;
   onClose: () => void; onSaved: (warning: string | undefined, saved: GoogleSale) => void;
 }) {
   const fields = useMemo(() => bookingFields(event), [event]);
-  const suggestion = useMemo(() => suggestedBookingLead(leads, fields), [leads, fields]);
+  const suggestion = useMemo(() => leads.find(l => l.id === bookingLeadId) || suggestedBookingLead(leads, fields), [leads, fields, bookingLeadId]);
   const [contact, setContact] = useState(sale?.contact_name || fields.center || event?.summary || '');
   const [leadId, setLeadId] = useState(sale?.lead_id || '');
   const [leadSearch, setLeadSearch] = useState('');

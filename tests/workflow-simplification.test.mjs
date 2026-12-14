@@ -213,7 +213,7 @@ test('l’esito conserva la versione dell’appuntamento e i minuti dichiarati',
 
 const dailySales = module('src/dailySales.ts');
 const googleSales = module('src/googleSales.ts');
-const kpiRows = module('src/salesKpiRows.ts', {'./dates': dates, './googleSales': googleSales, './salesKpi': kpi});
+const kpiRows = module('src/salesKpiRows.ts', {'./calendlyRebooking': module('src/calendlyRebooking.ts', {'./googleSales': googleSales}), './dates': dates, './googleSales': googleSales, './salesKpi': kpi});
 const reporting = module('src/salesReporting.ts', {'./dates': dates, './dailySales': dailySales, './salesKpiRows': kpiRows, './salesKpi': kpi});
 
 test('la closing da calendario separa accordo e incasso e non riconta le rate', () => {

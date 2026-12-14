@@ -254,3 +254,30 @@ test("demo Google e discovery Google con demo esplicita mostrano lo stesso esito
   assert.equal(callsWithBooking([qualified],[],[{...googleDemo,outcome:"excluded"}]).size,0);
   assert.equal(callsWithBooking([qualified],[],[{...googleDemo,revenue_type:"renewal"}]).size,0);
 });
+
+test("refresh settimanale, la stessa ora rimane visibile se la griglia si estende al mattino", () => {
+  const grid = {scrollTop:370, scrollLeft:110};
+  const refs = [{current:grid}, {current:undefined}];
+  let index;
+  const {default: Schedule} = fixture("CalendarSchedule.tsx", {
+    react: {
+      useRef: () => refs[index++],
+      useEffect: () => {},
+      useLayoutEffect: apply => apply(),
+      useState: () => [new Date("2026-12-15T12:00:00+01:00")],
+    },
+    "./dates": fixture("dates.ts"),
+    "./calendarLayout": fixture("calendarLayout.ts", {"./leadSearch":fixture("leadSearch.ts")}),
+  });
+  const render = events => {
+    index = 0;
+    Schedule({view:"week", days:[new Date("2026-12-15T12:00:00+01:00")], events});
+  };
+  render([]);
+  render([]);
+  assert.equal(grid.scrollTop, 370);
+  render([{id:"early", at:"2026-12-15T06:00:00Z", endAt:"2026-12-15T06:30:00Z"}]);
+  assert.equal(grid.scrollTop, 470);
+  render([]);
+  assert.deepEqual(grid, {scrollTop:370,scrollLeft:110});
+});
