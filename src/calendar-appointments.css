@@ -299,3 +299,45 @@
     z-index: 1;
   }
 }
+
+.calendar-appointment-dialog .call-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--ep-border);
+  border-radius: 14px;
+  background: var(--ep-surface, white);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.calendar-appointment-dialog .private-discovery {
+  background: var(--ep-brand-soft);
+}
+.call-notes-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.call-notes-bar strong, .call-notes-bar small:first-child { margin-right: auto; }
+.call-notes small { line-height: 1.45; color: var(--ep-muted); font-size: 13px; }
+.call-notes-bar strong, .call-note-list summary, .private-discovery .call-notes-bar small { color: var(--ep-brand); }
+.call-notes .btn.small { display: inline-flex; gap: 5px; align-items: center; min-height: 38px; }
+.call-notes textarea { width: 100%; resize: vertical; font-size: 16px; line-height: 1.5; }
+.call-note-list {
+  max-height: min(32vh, 260px);
+  overflow: auto;
+  line-height: 1.55;
+  padding-right: 5px;
+}
+.call-note-list p { margin: 0; white-space: pre-wrap; }
+.call-note-list > * + *, .call-note-list details p { margin-top: 8px; }
+.call-note-list strong { display: block; }
+.call-note-list summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 500px) {
+  .call-notes-bar strong { flex: 1 0 100%; }
+  .call-notes-bar .btn.small { min-height: 44px; flex: 1; justify-content: center; }
+}

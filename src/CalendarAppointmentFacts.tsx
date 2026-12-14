@@ -10,11 +10,11 @@ export const formatDateTime = (iso: string) => new Intl.DateTimeFormat("it-IT", 
 
 type Props = {
   at: string; minutes: number | null; status: string; assigned?: string | null; host?: string | null;
-  lead?: Lead | null; note?: string | null;
+  lead?: Lead | null; note?: string | null; showNotes?: boolean;
 };
 
-export function AppointmentFacts({ at, minutes, status, assigned, host, lead, note }: Props) {
-  const notes = splitNoteHistory(lead?.notes || "").filter(entry => !instantlyHistoryNote(entry));
+export function AppointmentFacts({ at, minutes, status, assigned, host, lead, note, showNotes = true }: Props) {
+  const notes = !showNotes ? [] : splitNoteHistory(lead?.notes || "").filter(entry => !instantlyHistoryNote(entry));
   return <>
     <div><dt>Quando</dt><dd>{formatDateTime(at)}</dd></div>
     <div><dt>Durata</dt><dd>{minutes ? `${minutes} minuti` : "Non indicata"}</dd></div>
@@ -34,8 +34,8 @@ export function AppointmentFacts({ at, minutes, status, assigned, host, lead, no
   </>;
 }
 
-export function GoogleAppointmentFacts({ event, sale, lead, loading }: {
-  event: GoogleEvent; sale: GoogleSale; lead?: Lead; loading: boolean;
+export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes }: {
+  event: GoogleEvent; sale: GoogleSale; lead?: Lead; loading: boolean; showNotes?: boolean;
 }) {
   const info = googleAppointment(event, sale);
   const { center, phone, email, meet } = bookingFields(event);
@@ -45,7 +45,7 @@ export function GoogleAppointmentFacts({ event, sale, lead, loading }: {
   return <>
     <AppointmentFacts at={info.at} minutes={info.minutes} status={info.status || "Da verificare"} assigned={sale.assigned_to}
       host={event.organizer?.displayName || event.organizer?.email}
-      lead={lead} note={sale.note} />
+      lead={lead} note={sale.note} showNotes={showNotes} />
     {!lead && <div className="calendar-fact-full"><dt>Lead</dt><dd>{!sale.lead_id ? "Nessun lead collegato"
       : loading ? "Caricamento…" : "Lead collegato non disponibile"}</dd></div>}
     {!!booking.length && <div className="calendar-fact-full"><dt>Prenotazione Google</dt>
