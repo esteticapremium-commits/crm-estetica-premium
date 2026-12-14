@@ -185,7 +185,7 @@ export default function GoogleSaleModal({ clientId, event, sale, leads, admin, o
 
           {sale && event?.start?.dateTime && localStamp(event.start.dateTime) !== startsAt && <p className="notice">La data su Google è cambiata. <button type="button" className="btn small" onClick={() => setStartsAt(localStamp(event.start?.dateTime))}>Usa il nuovo orario Google</button></p>}
           <label>Com’è andata?<select disabled={!!bookedClosing.current} value={outcome} onChange={e => setOutcome(e.target.value as typeof outcome)}>
-            {type === 'discovery' && <option value="closing_booked" disabled={beforeStart}>Closing prenotata</option>}
+            {type === 'discovery' && <option value="closing_booked" disabled={beforeStart}>Demo prenotata</option>}
             {Object.entries(undatedLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
             {Object.entries(saleOutcomes).filter(([key]) => key !== 'closing_booked').map(([key, label]) => <option key={key} value={key} disabled={beforeStart && (key === 'no_show' || !googleOutcomesBeforeStart.includes(key as GoogleSaleOutcome))}>{key === 'rescheduled' ? 'Rimandato · nuova data' : key === 'no_show' ? 'No-show · non presentato' : type === 'demo' && key === 'won' ? CLOSING_WON_LABEL : label}</option>)}
           </select></label>

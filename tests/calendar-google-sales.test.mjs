@@ -151,7 +151,7 @@ test("rinvio senza data e disdetta conservano nota e prenotazione, senza call, i
   assert.equal(sales.suggestedType({summary:"Evento privato"}),"");
 });
 
-const { settingsWithDiscovery } = fixture("calendarOutcomes.ts");
+const { callsWithBooking } = fixture("calendarOutcomes.ts");
 const setting = { id:"call", lead_id:"one", appointment_type:"setting", appointment_outcome:"answered",
   appointment_status:"held", due_at:"2026-12-14T10:00:00Z" };
 const discovery = { id:"disco", lead_id:"one", appointment_type:"discovery", appointment_status:"scheduled",
@@ -160,7 +160,7 @@ const source = { details:{ task_id:"disco", source_outcome_key:"appointment:call
 
 test("la setting diventa Discovery prenotata in verde anche con discovery fuori settimana", () => {
   const later = {...setting, id:"second", due_at:"2026-12-14T10:05:00Z"};
-  const booked = settingsWithDiscovery([setting,later,discovery],[source],[]);
+  const booked = callsWithBooking([setting,later,discovery],[source],[]);
   assert.deepEqual([...booked],["call"]);
   const result = crmResult(setting,booked.has(setting.id));
   assert.deepEqual(result,{state:"held",label:"Discovery prenotata"});
@@ -178,19 +178,79 @@ test("discovery manuale o Google solo sull’ultima setting dello stesso lead pr
   const old = {...setting,id:"old",due_at:"2026-12-14T09:00:00Z"};
   const after = {...setting,id:"after",due_at:"2026-12-14T11:00:00Z"};
   const calls = [old,setting,after];
-  assert.deepEqual([...settingsWithDiscovery([...calls,discovery],[],[])],["call"]);
+  assert.deepEqual([...callsWithBooking([...calls,discovery],[],[])],["call"]);
   const google = {...sale,starts_at:discovery.due_at,booked_at:discovery.created_at};
-  assert.deepEqual([...settingsWithDiscovery(calls,[],[google])],["call"]);
-  assert.equal(settingsWithDiscovery(calls,[],[{...google,outcome:"excluded"}]).size,0);
-  assert.equal(settingsWithDiscovery(calls,[],[{...google,lead_id:"two"}]).size,0);
+  assert.deepEqual([...callsWithBooking(calls,[],[google])],["call"]);
+  assert.equal(callsWithBooking(calls,[],[{...google,outcome:"excluded"}]).size,0);
+  assert.equal(callsWithBooking(calls,[],[{...google,lead_id:"two"}]).size,0);
 });
 
 test("una disdetta, un altro lead o un esito negativo non mostrano una discovery prenotata", () => {
   for (const patch of [{appointment_status:"cancelled"},{appointment_status:"no_show"},{lead_id:"other"},{appointment_type:"demo"}]) {
-    assert.equal(settingsWithDiscovery([setting,{...discovery,...patch}],[source],[]).size,0);
+    assert.equal(callsWithBooking([setting,{...discovery,...patch}],[source],[]).size,0);
   }
-  assert.equal(settingsWithDiscovery([setting],[],[]).size,0);
+  assert.equal(callsWithBooking([setting],[],[]).size,0);
   const negative = {...setting,appointment_outcome:"not_interested"};
-  assert.equal(settingsWithDiscovery([negative,discovery],[source],[]).size,0);
+  assert.equal(callsWithBooking([negative,discovery],[source],[]).size,0);
   assert.equal(crmResult(negative,true).state,"negative");
+});
+
+const qualified = {...discovery,appointment_status:"held",appointment_outcome:"qualified"};
+const demo = {id:"demo",lead_id:"one",appointment_type:"demo",appointment_status:"scheduled",
+  due_at:"2027-01-05T11:00:00Z",created_at:"2026-12-22T11:25:00Z"};
+const demoSource = {details:{task_id:"demo",source_outcome_key:"appointment:disco:outcome"}};
+
+test("setting e discovery mostrano entrambe la prenotazione successiva, anche fuori settimana", () => {
+  const booked = callsWithBooking([setting,qualified,demo],[source,demoSource],[]);
+  assert.equal(crmResult(setting,booked.has(setting.id)).label,"Discovery prenotata");
+  const result = crmResult(qualified,booked.has(qualified.id));
+  assert.deepEqual(result,{state:"held",label:"Demo prenotata"});
+  for (const compact of [true,false]) {
+    const html = renderToStaticMarkup(createElement(EventButton,{compact,event:{
+      at:qualified.due_at,title:"Centro",kind:"crm",subtitle:"Discovery · "+result.label,state:result.state,badge:result.label,
+    }}));
+    assert.match(html,/data-state="held"/);
+    assert.match(html,/>Demo prenotata<\/span>/);
+  }
+  const { AppointmentOutcomeChoices } = fixture("AppointmentFields.tsx",{
+    "./LeadDateTimePicker":{}, "./appointments":{allowedOutcomes:()=>["qualified","not_qualified"]},
+  });
+  const choices = renderToStaticMarkup(createElement(AppointmentOutcomeChoices,{
+    type:"discovery",value:"qualified",bookedLabel:result.label,onChange:()=>{},
+  }));
+  assert.match(choices,/data-booked="true"[^>]+aria-pressed="true">Demo prenotata/);
+  assert.doesNotMatch(choices,/In target/);
+});
+
+test("in target resta visibile senza demo valida, senza scambiare conferme o rinnovi per demo", () => {
+  for (const patch of [{appointment_status:"no_show"},{appointment_status:"cancelled"},{lead_id:"other"},
+    {confirmation_for:"demo"},{audience:"client"},{created_at:"2026-12-02T10:00:00Z"}]) {
+    const booked = callsWithBooking([qualified,{...demo,...patch}],[],[]);
+    assert.equal(crmResult(qualified,booked.has(qualified.id)).label,"In target");
+  }
+  const negative = {...qualified,appointment_outcome:"not_qualified"};
+  assert.equal(callsWithBooking([negative,demo],[demoSource],[]).size,0);
+  assert.equal(crmResult(negative,true).state,"negative");
+  assert.equal(crmResult(qualified).label,"In target");
+});
+
+test("una sola discovery riceve la demo, con precedenza al collegamento esplicito", () => {
+  const other = {...qualified,id:"other",due_at:"2026-12-22T11:10:00Z"};
+  const tasks = [qualified,other,demo];
+  assert.deepEqual([...callsWithBooking(tasks,[demoSource],[])],["disco"]);
+  assert.deepEqual([...callsWithBooking(tasks,[],[])],["other"]);
+  assert.deepEqual([...callsWithBooking([qualified,other],[demoSource],[])],[]);
+});
+
+test("demo Google e discovery Google con demo esplicita mostrano lo stesso esito verde", () => {
+  const googleDemo = {...sale,appointment_type:"demo",starts_at:demo.due_at,booked_at:demo.created_at};
+  assert.deepEqual([...callsWithBooking([qualified],[],[googleDemo])],["disco"]);
+  const googleDiscovery = {...sale,google_key:"other",outcome:"closing_booked",qualified:true,
+    closing_reference:"google:"+googleDemo.google_key,next_action_at:demo.due_at};
+  const info = sales.googleAppointment(event,googleDiscovery);
+  assert.equal(info.status,"Demo prenotata");
+  assert.equal(info.state,"held");
+  assert.equal(callsWithBooking([qualified],[],[googleDemo,googleDiscovery]).size,0);
+  assert.equal(callsWithBooking([qualified],[],[{...googleDemo,outcome:"excluded"}]).size,0);
+  assert.equal(callsWithBooking([qualified],[],[{...googleDemo,revenue_type:"renewal"}]).size,0);
 });

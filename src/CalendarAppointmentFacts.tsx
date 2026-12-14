@@ -50,7 +50,7 @@ export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes }
       : loading ? "Caricamento…" : "Lead collegato non disponibile"}</dd></div>}
     {!!booking.length && <div className="calendar-fact-full"><dt>Prenotazione Google</dt>
       <dd>{booking.map((line, i) => <small key={i}>{line}</small>)}</dd></div>}
-    {sale.next_action_at && <div className="calendar-fact-full"><dt>{sale.outcome === "closing_booked" ? "Closing" : "Prossimo passo"}</dt><dd>{formatDateTime(sale.next_action_at)}</dd></div>}
+    {sale.next_action_at && <div className="calendar-fact-full"><dt>{sale.outcome === "closing_booked" ? "Demo" : "Prossimo passo"}</dt><dd>{formatDateTime(sale.next_action_at)}</dd></div>}
     {info.changed && <div className="calendar-fact-full"><dt>Orario da allineare</dt>
       <dd>Nel registro vendite risulta {formatDateTime(sale.starts_at)}. Verifica il nuovo orario in «Modifica vendita».</dd></div>}
     {meet && <div className="calendar-fact-full"><dt>Videocall</dt><dd><a className="btn small" href={meet} target="_blank" rel="noopener noreferrer">Apri Google Meet</a></dd></div>}

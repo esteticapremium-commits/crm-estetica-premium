@@ -51,7 +51,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const [ownerEvents, setOwnerEvents] = useState<OwnerCalendarEvent[]>([]);
   const [ownerCalendarError, setOwnerCalendarError] = useState(false);
   const [ownerEvent, setOwnerEvent] = useState<OwnerCalendarEvent | null>(null);
-  const [bookedSettings, setBookedSettings] = useState(new Set<string>());
+  const [callsWithNextStep, setCallsWithNextStep] = useState(new Set<string>());
   const [bookingError, setBookingError] = useState(false);
   const [googleSales, setGoogleSales] = useState<GoogleSale[]>([]);
   const [saleRecord, setSaleRecord] = useState<GoogleSale | null>(null);
@@ -111,7 +111,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       showOwnerCalendar ? loadOwnerCalendarTitles(weekStart, weekEnd) : Promise.resolve([]),
       calendarBookings(client.id, weekStart, weekTasks, saleResult.data || []).catch(() => null).then(bookings => {
         if (version !== loadVersion.current) return;
-        setBookedSettings(bookings ?? new Set());
+        setCallsWithNextStep(bookings ?? new Set());
         setBookingError(bookings === null);
         setTasks(weekTasks);
       }),
@@ -394,7 +394,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const saleLead = selectedSale?.lead_id ? activeLeads.find(lead => lead.id === selectedSale.lead_id) : undefined;
   const displayEvents: DisplayEvent[] = [
     ...visibleTasks.map(task => {
-      const result = crmResult(task, bookedSettings.has(task.id));
+      const result = crmResult(task, callsWithNextStep.has(task.id));
       const label = task.appointment_type ? APPOINTMENT_SHORT_LABELS[task.appointment_type]
         : task.confirmation_for ? CONFIRMATION_LABEL : "Richiamo";
       const status = result.state ? result.label : task.assigned_to || "CRM";
@@ -442,7 +442,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
     {syncNotice && <div className="notice warn" role="status">{syncNotice}</div>}
     {saleError && <div className="notice err" role="alert">{saleError}</div>}
     {showOwnerCalendar && ownerCalendarError && <div className="notice warn" role="status">Calendario di Ettore temporaneamente non disponibile.</div>}
-    {bookingError && <div className="notice warn" role="status">Prenotazioni delle setting non verificate. Riprova da Opzioni → Aggiorna.</div>}
+    {bookingError && <div className="notice warn" role="status">Prenotazioni di discovery e demo non verificate. Riprova da Opzioni → Aggiorna.</div>}
     {leadLoadError && <div className="notice warn" role="status">La ricerca lead non è disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {loading && <span className="calendar-loading" role="status">Caricamento appuntamenti…</span>}
     <CalendarSchedule days={days} events={displayEvents} onCreate={openCreate} view={view} onViewChange={setView} />
@@ -455,7 +455,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       }} />}
     {selected && !saleOpen && <EventDetailsModal key={selected.kind === "crm" ? selected.task.id : selected.event.id}
       privateSummary={admin && userId === ETTORE_ID} onSale={() => setSaleOpen(true)} saleDisabled={!!saleError} record={selectedSale}
-      discoveryBooked={selected.kind === "crm" && bookedSettings.has(selected.task.id)}
+      nextBooked={selected.kind === "crm" && callsWithNextStep.has(selected.task.id)}
       stage={stageNameOf(selected.kind === "crm" ? selectedLead : saleLead ?? null)} sales={googleSales}
       saleLead={saleLead} leadLoading={leadLoading} selected={selected.kind === "crm" ? { ...selected, lead: selectedLead } : selected} editing={editingEvent} title={editTitle} startsAt={editStartsAt} note={editNote} error={editError} busy={busy} onClose={() => { setSelected(null); setEditingEvent(false); }} onEdit={beginEdit} onCancelEdit={() => setEditingEvent(false)} onTitle={setEditTitle} onStartsAt={setEditStartsAt} onNote={setEditNote} onSave={() => void saveEventChanges()} onDelete={() => void deleteSelected()} onBookClosing={bookClosingFromDiscovery} onBookConfirmation={openConfirmationCall} onOutcome={setAppointmentOutcome} canRecordClosingRevenue={admin} canMarkConfirmationLost={!!selectedLead && Boolean(stages.some(stage => stage.pipeline_id === selectedLead.pipeline_id && stage.id !== selectedLead.stage_id && stage.name.trim().toUpperCase() === "LOST"))} onSync={canSyncSelected && selected.kind === "crm" && (!selected.task.google_event_id || isOwnerManagedDiscovery(selected.task) || selectedGoogleTimeMismatch) ? () => void syncSelected() : undefined} />}
     {showOwnerCalendar && ownerEvent && <div className="calendar-modal-overlay" role="presentation" onClick={() => setOwnerEvent(null)}>
@@ -532,7 +532,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
 }
 
 type EventDetailsProps = {
-  discoveryBooked: boolean;
+  nextBooked: boolean;
   privateSummary: boolean;
   selected: Selected;
   editing: boolean;
@@ -565,7 +565,7 @@ type EventDetailsProps = {
 };
 
 function EventDetailsModal({
-  selected, discoveryBooked, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, stage, sales, leadLoading, privateSummary,
+  selected, nextBooked, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, stage, sales, leadLoading, privateSummary,
   onSale, onClose, onEdit, onCancelEdit, onTitle, onStartsAt, onNote, onSave, onDelete, onOutcome, onBookClosing, onBookConfirmation, onSync, canMarkConfirmationLost, canRecordClosingRevenue,
 }: EventDetailsProps) {
   const task = selected.kind === "crm" ? selected.task : null;
@@ -573,7 +573,7 @@ function EventDetailsModal({
   const sale = info?.sale;
   const heading = selected.kind === "crm" ? appointmentSubject(selected.task) : info?.title;
   const canEdit = !task || (!task.completed_at && !isAppointmentClosed(task) && task.appointment_status !== "cancelled");
-  const reopenSetting = !discoveryBooked && Boolean(task && canReopenSettingForReschedule(task));
+  const reopenSetting = !nextBooked && Boolean(task && canReopenSettingForReschedule(task));
   const canReschedule = Boolean((task?.appointment_type || task?.confirmation_for) && (canEdit || reopenSetting));
   const beforeStart = Boolean(task && Date.parse(task.due_at) > Date.now());
   const kindLabel = task
@@ -589,7 +589,7 @@ function EventDetailsModal({
   const showOutcomeFirst = !beforeStart;
   const outcomeControls = task && (task.appointment_type || task.confirmation_for) && task.appointment_status !== "cancelled" && (
     <CalendarOutcome key={`${task.id}:${task.updated_at}:${selected.kind === "crm" ? selected.lead?.stage_id : ""}`}
-      task={task} discoveryBooked={discoveryBooked} busy={busy} onOutcome={onOutcome} canMarkLost={canMarkConfirmationLost}
+      task={task} nextBooked={nextBooked} busy={busy} onOutcome={onOutcome} canMarkLost={canMarkConfirmationLost}
       canRecordClosingRevenue={canRecordClosingRevenue} />
   );
 
@@ -614,7 +614,7 @@ function EventDetailsModal({
           {selected.kind === "crm" ? <AppointmentFacts
             at={selected.task.due_at}
             minutes={selected.task.duration_minutes || (selected.task.appointment_type ? APPOINTMENT_DURATION[selected.task.appointment_type] : 60)}
-            status={crmResult(selected.task, discoveryBooked).label}
+            status={crmResult(selected.task, nextBooked).label}
             assigned={selected.task.assigned_to} host={selected.task.appointment_host}
             lead={selected.lead} note={selected.task.description} showNotes={false} />
           : sale ? <GoogleAppointmentFacts event={selected.event} sale={sale} lead={saleLead} loading={leadLoading} showNotes={false} />
@@ -635,7 +635,7 @@ function EventDetailsModal({
 
         {showOutcomeFirst && outcomeControls}
 
-        {task?.appointment_type === "discovery" && task.appointment_status !== "cancelled" &&
+        {!nextBooked && task?.appointment_type === "discovery" && task.appointment_status !== "cancelled" &&
           (!task.lead_id || (selected.kind === "crm" && selected.lead)) &&
           <button className="btn primary" type="button" disabled={busy} onClick={onBookClosing}>Prenota closing</button>}
 
@@ -679,8 +679,8 @@ function EventDetailsModal({
   </div>;
 }
 
-function CalendarOutcome({ task, discoveryBooked, busy, onOutcome, canMarkLost, canRecordClosingRevenue }: {
-  task: SalesTask; discoveryBooked: boolean; busy: boolean; canMarkLost: boolean; canRecordClosingRevenue: boolean; onOutcome: EventDetailsProps["onOutcome"];
+function CalendarOutcome({ task, nextBooked, busy, onOutcome, canMarkLost, canRecordClosingRevenue }: {
+  task: SalesTask; nextBooked: boolean; busy: boolean; canMarkLost: boolean; canRecordClosingRevenue: boolean; onOutcome: EventDetailsProps["onOutcome"];
 }) {
   const [value, setValue] = useState<AppointmentOutcome | "">((task.appointment_outcome || "") as AppointmentOutcome | "");
   const [proposalMade, setProposalMade] = useState(task.proposal_made ?? undefined);
@@ -690,16 +690,17 @@ function CalendarOutcome({ task, discoveryBooked, busy, onOutcome, canMarkLost, 
   const beforeStart = Date.parse(task.due_at) > Date.now();
   const saveValue = !beforeStart || value === "no_show" ? value : "";
   const showClosingAmounts = saveValue === "won" && type === "demo" && canRecordClosingRevenue;
-  const canBookDiscovery = !discoveryBooked && type === "setting" && value === "answered";
-  const canAdvance = value === "qualified" || canBookDiscovery;
-  const nextAction = beforeStart || type === "confirmation" ? null : value === "qualified" ? "Salva e prenota closing"
+  const canBookDiscovery = !nextBooked && type === "setting" && value === "answered";
+  const canBookDemo = !nextBooked && type === "discovery" && value === "qualified";
+  const canAdvance = canBookDemo || canBookDiscovery;
+  const nextAction = beforeStart || type === "confirmation" ? null : canBookDemo ? "Salva e prenota closing"
     : canBookDiscovery ? "Salva e prenota discovery"
     : value === "no_show" && (type === "setting" || type === "discovery") ? "Salva disdetta e riprenota"
     : value === "no_show" || value === "no_answer" ? value === "no_answer" && task.appointment_type === "setting" ? "Non risponde e riprenota setting" : "No-show e riprenota"
     : null;
   return <div className="appointment-outcomes">
     {!beforeStart && <b>{type === "demo" || !isAppointmentClosed(task) ? "Com’è andata?" : "Correggi l’esito"}</b>}
-    <AppointmentOutcomeChoices type={type} discoveryBooked={discoveryBooked} value={value} disabled={busy} beforeStart={beforeStart} onChange={setValue} />
+    <AppointmentOutcomeChoices type={type} bookedLabel={nextBooked ? crmResult(task, true).label : undefined} value={value} disabled={busy} beforeStart={beforeStart} onChange={setValue} />
     {type === "demo" && value === "held" && <label><input type="checkbox" checked={proposalMade ?? false} disabled={busy} onChange={event => setProposalMade(event.target.checked)} /> Proposta presentata</label>}
     {type === "confirmation" && canMarkLost && <label className="calendar-confirmation-disposition">
       <input type="checkbox" checked={markLost} disabled={busy} onChange={event => setMarkLost(event.target.checked)} />

@@ -118,6 +118,7 @@ export function persistChoice(choice: CalendarChoice, note: string) {
 export function saleStatus(sale: SaleState) {
   const reason = undatedReason(sale);
   if (reason) return undatedLabels[reason];
+  if (sale.outcome === 'closing_booked') return 'Demo prenotata';
   if (sale.outcome === 'no_show') return sale.early_no_show ? 'Disdetta' : 'No-show';
   return saleOutcomes[sale.outcome];
 }
