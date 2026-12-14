@@ -56,7 +56,7 @@ const row = { recording_id: 1, scheduled_start_time: at, meeting_title: title,
   calendar_invitees: [{ email: ' LEAD@example.org ' }], default_summary: { markdown_formatted: 'Riepilogo' } };
 async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[row]], valid = true, status = 200, email = 'lead@example.org' } = {}) {
   process.env.FATHOM_API_KEY = 'test-fixture';
-  process.env.VITE_SUPABASE_ANON_KEY = 'anon';
+  delete process.env.VITE_SUPABASE_ANON_KEY;
   let calls = 0;
   const checks = [];
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
@@ -69,7 +69,7 @@ async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[
       if (status !== 200) return new Response('private failure', { status });
       return respond({ items: pages[calls-1], next_cursor: pages.length > calls ? 'next' : null });
     }
-    checks.push(hostname === 'mvujbtygcmowkbvoqcgp.supabase.co' && !opts.headers['X-Api-Key']);
+    checks.push(hostname === 'mvujbtygcmowkbvoqcgp.supabase.co' && opts.headers.apikey === 'anon' && !opts.headers['X-Api-Key']);
     if (pathname === '/auth/v1/user') return respond({ id: user });
     if (pathname.endsWith('/profiles')) return respond([{ role }]);
     if (pathname.endsWith('/leads')) return respond([{ email, name: 'Studio Esempio' }]);
@@ -87,7 +87,7 @@ async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[
   });
   const host = 'crm-estetica-premium.vercel.app';
   const res = { setHeader(k,v) { this.cache = v; }, status(n) { this.code = n; return this; }, json(data) { this.data = data; } };
-  await handler({ method: 'POST', headers: { authorization: 'Bearer fixture', host, origin: 'https://' + host },
+  await handler({ method: 'POST', headers: { authorization: 'Bearer fixture', apikey: 'anon', host, origin: 'https://' + host },
     body: { leadId, eventId, source } }, res);
   assert.equal(res.cache, 'private, no-store');
   assert.ok(checks.every(Boolean));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { romeStamp } from "./dates";
-import { supabase } from "./supabaseClient";
+import { supabase, SUPABASE_ANON_KEY } from "./supabaseClient";
 
 const messages = {
   missing: "Non risulta una Discovery precedente collegata al lead.",
@@ -26,7 +26,7 @@ export default function DiscoverySummary({ leadId, eventId, source }: Props) {
       if (!session || signal.aborted) throw new Error();
       const response = await fetch("/api/discovery-summary", {
         method: "POST", cache: "no-store", signal, redirect: "error",
-        headers: { Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
         body: JSON.stringify({ leadId, source, eventId }),
       });
       if (!response.ok) throw new Error();
