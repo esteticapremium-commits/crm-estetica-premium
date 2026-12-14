@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import type { CalendarState } from "./calendarOutcomes";
 import { romeDay } from "./dates";
 import { layoutIntervals, nextTimedEvent, romeMinutes } from "./calendarLayout";
 
@@ -9,7 +10,8 @@ export type DisplayEvent = {
   title: string;
   subtitle: string;
   kind: "crm" | "google" | "owner";
-  state?: "won" | "held" | "absent";
+  state?: CalendarState;
+  badge?: string;
   allDay?: boolean;
   skipAsNext?: boolean;
   onOpen: () => void;
@@ -26,13 +28,21 @@ function untilNext(minutes: number) {
   return `tra ${hours ? `${hours} h${rest ? ` ${rest} min` : ""}` : `${rest} min`}`;
 }
 
-function EventButton({ event, compact = false }: { event: DisplayEvent; compact?: boolean }) {
+const signs: Record<CalendarState, string> = { won: "✓", held: "✓", negative: "×", absent: "×", cancelled: "⊘", moved: "↻" };
+
+export function EventButton({ event, compact = false }: { event: DisplayEvent; compact?: boolean }) {
   const time = event.allDay ? "Tutto il giorno" : timeFormat.format(new Date(event.at));
   return <button type="button" className={`schedule-event ${event.kind}${compact ? " compact" : ""}`}
-    data-state={event.state} onClick={event.onOpen} title={event.title} aria-label={`${time} · ${event.title} · ${event.subtitle}`}>
-    <time dateTime={event.at}>{time}</time>
+    data-state={event.state} onClick={event.onOpen} title={[event.title, event.subtitle].join(" · ")} aria-label={`${time} · ${event.title} · ${event.subtitle}`}>
+    <span className="calendar-time-row">
+      <time dateTime={event.at}>{time}</time>
+      {event.state && event.badge && <span className="calendar-result">
+        <span aria-hidden="true">{signs[event.state]}</span>
+        <span>{compact ? event.badge.split(" · ")[0] : event.badge}</span>
+      </span>}
+    </span>
     <b>{event.title}</b>
-    {!compact && <small>{event.subtitle}</small>}
+    {!compact && <small>{event.badge ? event.subtitle.split(" · ")[0] : event.subtitle}</small>}
   </button>;
 }
 
@@ -78,7 +88,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
       return { ...event, start, end: Math.min(1440, Math.max(start + 30, end)) };
     }));
     const lanes = Math.max(1, ...placed.map(event => event.columns));
-    return { day, date, dailyEvents, placed, lanes, minWidth: Math.max(134, lanes * 96) };
+    return { day, date, dailyEvents, placed, lanes, minWidth: Math.max(152, lanes * 112) };
   });
   const todaySchedule = week.find(day => day.day === today);
   const nowMinute = todaySchedule ? romeMinutes(nowIso) : null;

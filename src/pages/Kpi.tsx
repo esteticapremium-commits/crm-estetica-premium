@@ -2,7 +2,7 @@ import { linkedAppointmentRates } from "../salesReporting";
 import { addDays, calculateKpiRows, isCallActivity, isHeldDiscovery, phoneAttempts, sumRows, kpiActivityDate, type DailyKpi, type EvidenceKind } from "../salesKpiRows";
 import { romeDay as dayInRome } from "../dates";
 import { loadSalesKpiSources } from "../salesReportingData";
-import { isGoogleRevenue, type GoogleSale } from "../googleSales";
+import { isGoogleRevenue, undatedReason, type GoogleSale } from "../googleSales";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../supabaseClient";
 import { withTimeout } from "../async";
@@ -106,7 +106,7 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   const contracts = useMemo(() => origin === 'google' ? [] : rawContracts, [origin, rawContracts]);
   const costs = useMemo(() => origin === 'all' ? rawCosts : [], [origin, rawCosts]);
   const revenue = useMemo(() => rawRevenue.filter(r => origin === 'all' || (origin === 'google') === isGoogleRevenue(r.event_key)), [origin, rawRevenue]);
-  const externalSales = useMemo(() => origin === 'pipeline' ? [] : googleSales.filter(s => s.outcome !== 'excluded'), [origin, googleSales]);
+  const externalSales = useMemo(() => origin === 'pipeline' ? [] : googleSales.filter(s => s.outcome !== 'excluded' || undatedReason(s)), [origin, googleSales]);
   const futureAppointments = useMemo(() => [...(origin === 'google' ? [] : rawFutureAppointments), ...externalSales.filter(s => s.outcome === 'pending' || (s.outcome === 'rescheduled' && s.next_action_at)).map(s => ({
     id: `google-${s.id}`, client_id:s.client_id, lead_id:s.lead_id, title:s.contact_name,
     due_at:s.outcome === 'rescheduled' ? s.next_action_at! : s.starts_at, assigned_to:s.assigned_to, appointment_type:s.appointment_type,

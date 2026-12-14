@@ -1,3 +1,5 @@
+import CalendarLeadStatus from "../CalendarLeadStatus";
+import { crmResult } from "../calendarOutcomes";
 import { useHiddenPipeline } from "../pipelineVisibility";
 import "../calendar-appointments.css";
 import CalendarLeadNotes from "../CalendarLeadNotes";
@@ -8,7 +10,7 @@ import { salesPages } from "../salesReportingData";
 import { calendarLeadMatches } from "../calendarLayout";
 import { loadGoogleSales } from "../googleSalesData";
 import GoogleSaleModal from "../GoogleSaleModal";
-import { calendarClosingRevenueKey, saleOutcomes, type GoogleSale } from "../googleSales";
+import { calendarClosingRevenueKey, saleStatus, type GoogleSale } from "../googleSales";
 import CalendarSchedule, { type CalendarView, type DisplayEvent } from "../CalendarSchedule";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withTimeout } from "../async";
@@ -16,7 +18,7 @@ import { supabase } from "../supabaseClient";
 import type { Client, Lead, SalesRevenueEvent, SalesTask, Stage } from "../types";
 import { connectGoogleCalendar, deleteGoogleCalendarEvent, ensureGoogleCalendarConnection, googleCalendarConfigured, googleCalendarConnected, listGoogleCalendarEvents, updateGoogleCalendarEvent, type GoogleEvent } from "../calendarGoogle";
 import { defaultAudience } from "../salesKpi";
-import { APPOINTMENT_DURATION, APPOINTMENT_LABELS, APPOINTMENT_SHORT_LABELS, CLOSING_WON_LABEL, CONFIRMATION_LABEL, CONFIRMATION_MINUTES, GIOVANNI_ID, appointmentSubject, bookConfirmationCall, canReopenSettingForReschedule, confirmationBookingClosingId, createAppointment, deleteAppointment, isAppointmentClosed, isGiovanniSetting, isOwnerManagedDiscovery, outcomeKey, recordAppointmentOutcome, retryAppointmentSync, updateAppointment, usesOwnerDiscoveryCalendar, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
+import { APPOINTMENT_DURATION, APPOINTMENT_LABELS, APPOINTMENT_SHORT_LABELS, CONFIRMATION_LABEL, CONFIRMATION_MINUTES, GIOVANNI_ID, appointmentSubject, bookConfirmationCall, canReopenSettingForReschedule, confirmationBookingClosingId, createAppointment, deleteAppointment, isAppointmentClosed, isGiovanniSetting, isOwnerManagedDiscovery, outcomeKey, recordAppointmentOutcome, retryAppointmentSync, updateAppointment, usesOwnerDiscoveryCalendar, type AppointmentAudience, type AppointmentOutcome, type AppointmentType } from "../appointments";
 
 import { AppointmentFacts, GoogleAppointmentFacts, formatDateTime } from "../CalendarAppointmentFacts";
 import { googleAppointment, indexCalendarSales } from "../calendarSales";
@@ -349,7 +351,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
     openCreate(undefined, { type: "demo", title: appointmentSubject(task), startsAt: start, confirmationClosingId: closingId });
   }
 
-  const calendarTasks = tasks.filter(task => (!hidden || !task.lead_id || leadById.get(task.lead_id)?.pipeline_id !== hidden) && task.appointment_status !== "cancelled" && (task.appointment_type || task.confirmation_for || !task.completed_at));
+  const calendarTasks = tasks.filter(task => (!hidden || !task.lead_id || leadById.get(task.lead_id)?.pipeline_id !== hidden) && (task.appointment_type || task.confirmation_for || (!task.completed_at && task.appointment_status !== "cancelled")));
   const visibleTasks = admin && userId === ETTORE_ID
     ? calendarTasks.filter(task => !isGiovanniSetting(task))
     : calendarTasks;
@@ -383,25 +385,22 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const saleLead = selectedSale?.lead_id ? activeLeads.find(lead => lead.id === selectedSale.lead_id) : undefined;
   const displayEvents: DisplayEvent[] = [
     ...visibleTasks.map(task => {
-      const closed = task.appointment_status === "held" || Boolean(task.confirmation_for && task.completed_at);
-      const absent = task.appointment_status === "no_show";
+      const result = crmResult(task);
       const label = task.appointment_type ? APPOINTMENT_SHORT_LABELS[task.appointment_type]
         : task.confirmation_for ? CONFIRMATION_LABEL : "Richiamo";
-      const status = absent ? task.appointment_type === "setting" && task.appointment_outcome !== "no_show" ? "Non risponde" : "No-show"
-        : task.appointment_outcome === "won" ? CLOSING_WON_LABEL : task.appointment_outcome === "lost" ? "Offerta rifiutata"
-        : closed ? "Svolta" : task.assigned_to || "CRM";
+      const status = result.state ? result.label : task.assigned_to || "CRM";
       return {
         id: `crm-${task.id}`, at: task.due_at, endAt: eventEnd(task).toISOString(),
         title: appointmentSubject(task), subtitle: `${label} · ${status}`, kind: "crm" as const,
-        state: absent ? "absent" as const : task.appointment_outcome === "won" ? "won" as const : closed ? "held" as const : undefined,
-        skipAsNext: Boolean(task.completed_at) || isAppointmentClosed(task),
+        state: result.state, badge: result.state && result.label,
+        skipAsNext: Boolean(task.completed_at) || isAppointmentClosed(task) || task.appointment_status === "cancelled",
         onOpen: () => openEvent({ kind: "crm", task, lead: task.lead_id ? leadById.get(task.lead_id) || null : null }),
       };
     }),
     ...google.filter(event => !linkedGoogleIds.has(event.id) && !calendarTasks.some(task => task.title === event.summary && event.start?.dateTime && Math.abs(new Date(task.due_at).getTime()-new Date(event.start.dateTime).getTime())<60000)).map(event => {
-      const { at, endAt, title, subtitle, kind, state, skipAsNext } = googleAppointment(event, saleFor(event));
+      const { at, endAt, title, subtitle, kind, state, status, skipAsNext } = googleAppointment(event, saleFor(event));
       return {
-        id: `google-${event.id}`, at, endAt, title, subtitle, kind, state, skipAsNext, allDay: !event.start?.dateTime,
+        id: `google-${event.id}`, at, endAt, title, subtitle, kind, state, badge: state && status, skipAsNext, allDay: !event.start?.dateTime,
         onOpen: () => openEvent({ kind: "google", event }),
       };
     }),
@@ -415,12 +414,13 @@ export default function Calendar({ client, meName, userId, admin = false, header
         <button type="button" onClick={() => { setSyncNotice(""); setSelected(null); setOwnerEvent(null); setWeekStart(monday(new Date())); }}>Oggi</button>
         <button type="button" aria-label="Settimana successiva" onClick={() => shiftWeek(1)}>›</button>
       </div>
+      <div className="calendar-views" role="group" aria-label="Vista calendario">
+        <button type="button" aria-pressed={view === "week"} onClick={() => setView("week")}>Settimana</button>
+        <button type="button" aria-pressed={view === "agenda"} onClick={() => setView("agenda")}>Agenda</button>
+      </div>
       <details ref={menu} className="calendar-options">
         <summary className="btn" aria-label="Opzioni calendario">Opzioni</summary>
         <div className="calendar-options-content">
-          <label>Vista<select value={view} onChange={event => { setView(event.target.value === "agenda" ? "agenda" : "week"); if (menu.current) menu.current.open = false; }}>
-            <option value="week">Settimana</option><option value="agenda">Agenda</option>
-          </select></label>
           {headerTools}
           <button className="btn" type="button" onClick={() => { if (menu.current) menu.current.open = false; openCreate(); }}>+ Nuovo appuntamento</button>
           <button className="btn" type="button" disabled={loading} onClick={() => { if (menu.current) menu.current.open = false; setSyncNotice(""); void load(); }}>Aggiorna</button>
@@ -436,7 +436,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
     {leadLoadError && <div className="notice warn" role="status">La ricerca lead non è disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {loading && <span className="calendar-loading" role="status">Caricamento appuntamenti…</span>}
     <CalendarSchedule days={days} events={displayEvents} onCreate={openCreate} view={view} onViewChange={setView} />
-    {!saleError && googleSales.some(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()) && <details className="panel google-sales-pending"><summary>Vendite Google registrate · questa settimana</summary>{googleSales.filter(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()).map(s => <div className="google-sale-row" key={s.id}><div><b>{s.contact_name}</b><small>{formatDateTime(s.starts_at)} · {saleOutcomes[s.outcome]}</small></div><button className="btn" onClick={() => { setSelected(null); setSaleRecord(s); setSaleOpen(true); }}>Apri esito</button></div>)}</details>}
+    {!saleError && googleSales.some(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()) && <details className="panel google-sales-pending"><summary>Vendite Google registrate · questa settimana</summary>{googleSales.filter(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()).map(s => <div className="google-sale-row" key={s.id}><div><b>{s.contact_name}</b><small>{formatDateTime(s.starts_at)} · {saleStatus(s)}</small></div><button className="btn" onClick={() => { setSelected(null); setSaleRecord(s); setSaleOpen(true); }}>Apri esito</button></div>)}</details>}
     {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal clientId={client.id} event={selected?.kind === "google" ? selected.event : undefined} sale={saleRecord || selectedSale} leads={activeLeads} admin={admin} onClose={() => { setSaleOpen(false); setSaleRecord(null); }} onSaved={async (warning, saved) => {
         setSaleOpen(false); setSaleRecord(null); setSelected(null);
         setGoogleSales(current => [...current.filter(row => row.id !== saved.id), saved]);
@@ -445,6 +445,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       }} />}
     {selected && !saleOpen && <EventDetailsModal key={selected.kind === "crm" ? selected.task.id : selected.event.id}
       privateSummary={admin && userId === ETTORE_ID} onSale={() => setSaleOpen(true)} saleDisabled={!!saleError} record={selectedSale}
+      stage={stageNameOf(selected.kind === "crm" ? selectedLead : saleLead ?? null)} sales={googleSales}
       saleLead={saleLead} leadLoading={leadLoading} selected={selected.kind === "crm" ? { ...selected, lead: selectedLead } : selected} editing={editingEvent} title={editTitle} startsAt={editStartsAt} note={editNote} error={editError} busy={busy} onClose={() => { setSelected(null); setEditingEvent(false); }} onEdit={beginEdit} onCancelEdit={() => setEditingEvent(false)} onTitle={setEditTitle} onStartsAt={setEditStartsAt} onNote={setEditNote} onSave={() => void saveEventChanges()} onDelete={() => void deleteSelected()} onBookClosing={bookClosingFromDiscovery} onBookConfirmation={openConfirmationCall} onOutcome={setAppointmentOutcome} canRecordClosingRevenue={admin} canMarkConfirmationLost={!!selectedLead && Boolean(stages.some(stage => stage.pipeline_id === selectedLead.pipeline_id && stage.id !== selectedLead.stage_id && stage.name.trim().toUpperCase() === "LOST"))} onSync={canSyncSelected && selected.kind === "crm" && (!selected.task.google_event_id || isOwnerManagedDiscovery(selected.task) || selectedGoogleTimeMismatch) ? () => void syncSelected() : undefined} />}
     {showOwnerCalendar && ownerEvent && <div className="calendar-modal-overlay" role="presentation" onClick={() => setOwnerEvent(null)}>
       <section className="calendar-modal calendar-event-modal calendar-appointment-dialog" role="dialog" aria-modal="true"
@@ -531,6 +532,8 @@ type EventDetailsProps = {
   saleDisabled: boolean;
   record?: GoogleSale;
   saleLead?: Lead;
+  stage: string | null;
+  sales: GoogleSale[];
   leadLoading: boolean;
   onSale: () => void;
   onClose: () => void;
@@ -550,7 +553,7 @@ type EventDetailsProps = {
 };
 
 function EventDetailsModal({
-  selected, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, leadLoading, privateSummary,
+  selected, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, stage, sales, leadLoading, privateSummary,
   onSale, onClose, onEdit, onCancelEdit, onTitle, onStartsAt, onNote, onSave, onDelete, onOutcome, onBookClosing, onBookConfirmation, onSync, canMarkConfirmationLost, canRecordClosingRevenue,
 }: EventDetailsProps) {
   const task = selected.kind === "crm" ? selected.task : null;
@@ -594,13 +597,12 @@ function EventDetailsModal({
         <LeadDateTimePicker value={startsAt} onChange={onStartsAt} disabled={busy} revealPanel />
         <label>Note<textarea value={note} onChange={event => onNote(event.target.value)} /></label>
       </div> : <>
+        {lead && <CalendarLeadStatus key={lead.id} lead={lead} stage={stage} currentId={(task || sale)!.id} sales={sales} incomplete={saleDisabled} />}
         <dl className="calendar-appointment-facts">
           {selected.kind === "crm" ? <AppointmentFacts
             at={selected.task.due_at}
             minutes={selected.task.duration_minutes || (selected.task.appointment_type ? APPOINTMENT_DURATION[selected.task.appointment_type] : 60)}
-            status={selected.task.appointment_outcome === "won" ? CLOSING_WON_LABEL : selected.task.appointment_outcome === "lost" ? "Offerta rifiutata" : selected.task.appointment_status === "held" ? "Svolta" : selected.task.appointment_status === "no_show"
-              ? selected.task.appointment_type === "setting" && selected.task.appointment_outcome !== "no_show" ? "Non risponde" : "No-show"
-              : selected.task.appointment_status === "cancelled" ? "Annullata" : "Da svolgere"}
+            status={crmResult(selected.task).label}
             assigned={selected.task.assigned_to} host={selected.task.appointment_host}
             lead={selected.lead} note={selected.task.description} showNotes={false} />
           : sale ? <GoogleAppointmentFacts event={selected.event} sale={sale} lead={saleLead} loading={leadLoading} showNotes={false} />
@@ -635,7 +637,7 @@ function EventDetailsModal({
           <button className="btn" type="button" disabled={busy} onClick={onEdit}>Riprogramma appuntamento</button>
         </div>}
         {!showOutcomeFirst && (canReschedule && beforeStart && outcomeControls
-          ? <details className="calendar-early-outcome"><summary>No-show preannunciato</summary>
+          ? <details className="calendar-early-outcome"><summary>{kind === "setting" || kind === "discovery" ? "Disdetta senza nuova data" : "No-show preannunciato"}</summary>
               <p>Usalo se il contatto ha annullato e non avete concordato un nuovo orario.</p>
               {outcomeControls}
             </details>
@@ -679,6 +681,7 @@ function CalendarOutcome({ task, busy, onOutcome, canMarkLost, canRecordClosingR
   const canAdvance = value === "qualified" || (task.appointment_type === "setting" && value === "answered");
   const nextAction = beforeStart || type === "confirmation" ? null : value === "qualified" ? "Salva e prenota closing"
     : task.appointment_type === "setting" && value === "answered" ? "Salva e prenota discovery"
+    : value === "no_show" && (type === "setting" || type === "discovery") ? "Salva disdetta e riprenota"
     : value === "no_show" || value === "no_answer" ? value === "no_answer" && task.appointment_type === "setting" ? "Non risponde e riprenota setting" : "No-show e riprenota"
     : null;
   return <div className="appointment-outcomes">

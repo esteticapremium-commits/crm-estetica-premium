@@ -55,9 +55,9 @@ async function readCallHistory(clientId: string): Promise<CallHistory> {
       .select("lead_id,event_type,outcome,occurred_at,scheduled_at,created_at,details,event_key")
       .eq("client_id", clientId).in("event_type", leadCallEventTypes).order("id").range(offset, end)),
     readCallPages<LeadGoogleCall>((offset, end) => supabase.from("google_sales_appointments")
-      .select("lead_id,appointment_type,outcome,qualified,starts_at")
+      .select("lead_id,appointment_type,outcome,qualified,starts_at,note,early_no_show")
       .eq("client_id", clientId).not("lead_id", "is", null).in("appointment_type", ["discovery", "demo"])
-      .in("outcome", [...googleSaleHistoryOutcomes, "pending"]).order("id").range(offset, end)),
+      .in("outcome", [...googleSaleHistoryOutcomes, "pending", "excluded"]).order("id").range(offset, end)),
   ]);
   return { activities, google };
 }

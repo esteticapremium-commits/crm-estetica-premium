@@ -1,11 +1,11 @@
-import { saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
+import { saleHeld, saleOutcomes, saleStatus, undatedReason, type GoogleSale } from "./googleSales";
 import { nextSteps } from "./leadWork";
 import { activityEventType } from "./salesKpi";
 import type { LeadActivity, SalesTask } from "./types";
 
 type CallType = NonNullable<SalesTask["appointment_type"]>;
 export type LeadCallActivity = Pick<LeadActivity, "lead_id" | "event_type" | "outcome" | "occurred_at" | "scheduled_at" | "created_at" | "details" | "event_key">;
-export type LeadGoogleCall = Pick<GoogleSale, "lead_id" | "appointment_type" | "outcome" | "qualified" | "starts_at">;
+export type LeadGoogleCall = Pick<GoogleSale, "lead_id" | "appointment_type" | "outcome" | "qualified" | "starts_at" | "note" | "early_no_show">;
 export type CardCallOutcome = { type: CallType | "contact"; at: string; label: string; missed: boolean };
 export type CardNextStep = { type: CallType | null; at: string; priority: boolean; host?: string | null };
 export type LeadCallProgress = { outcome?: CardCallOutcome; step?: CardNextStep };
@@ -58,8 +58,8 @@ export function leadCallProgress(activities: LeadCallActivity[], googleCalls: Le
 
   for (const sale of googleCalls) {
     if (!sale.lead_id || sale.appointment_type === "follow_up") continue;
-    if (sale.outcome === "no_show") {
-      record(sale.lead_id, { type: sale.appointment_type, at: sale.starts_at, label: "No-show", missed: true });
+    if (sale.outcome === "no_show" || undatedReason(sale)) {
+      record(sale.lead_id, { type: sale.appointment_type, at: sale.starts_at, label: saleStatus(sale), missed: true });
     } else if (saleHeld(sale)) {
       const qualification = sale.appointment_type === "discovery" && sale.qualified !== null
         ? (sale.qualified ? " · In target" : " · Fuori target") : "";

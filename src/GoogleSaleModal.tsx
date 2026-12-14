@@ -1,13 +1,13 @@
 import LeadDateTimePicker from './LeadDateTimePicker';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bookingFields, suggestedBookingLead } from './calendarSales';
+import { bookingFields, suggestedBookingLead, suggestedType } from './calendarSales';
 import { CLOSING_WON_LABEL, createAppointment } from './appointments';
 import { calendarLeadMatches } from './calendarLayout';
 import { supabase } from './supabaseClient';
 import { withTimeout } from './async';
 import { listGoogleCalendarEvents, type GoogleEvent } from './calendarGoogle';
 import type { Lead } from './types';
-import { googleOutcomesBeforeStart, googleSaleKey, saleOutcomes, validateGoogleSale, type GoogleSale, type GoogleSaleOutcome } from './googleSales';
+import { googleOutcomesBeforeStart, googleSaleKey, persistChoice, saleDetails, undatedReason, undatedLabels, type CalendarChoice, saleOutcomes, validateGoogleSale, type GoogleSale, type GoogleSaleOutcome } from './googleSales';
 import './googleSales.css';
 const localStamp = (iso: string | null | undefined) => {
   if (!iso) return '';
@@ -33,10 +33,10 @@ export default function GoogleSaleModal({ clientId, event, sale, leads, admin, o
   const [leadSearch, setLeadSearch] = useState('');
   const matchingLeads = calendarLeadMatches(leads, leadSearch);
   const selectedLead = leads.find(lead => lead.id === leadId);
-  const [type, setType] = useState<GoogleSale['appointment_type'] | "">(sale?.appointment_type ||
-    (/\bdiscovery\b/i.test(event?.summary || "") ? "discovery" : /\b(?:demo|closing)\b/i.test(event?.summary || "") ? "demo" : fields.discovery ? "discovery" : ""));
+  const [type, setType] = useState<GoogleSale['appointment_type'] | "">(sale?.appointment_type || suggestedType(event));
+  const [editType, setEditType] = useState(!type);
   const [revenueType, setRevenueType] = useState<GoogleSale['revenue_type']>(sale?.revenue_type || 'new');
-  const [outcome, setOutcome] = useState<GoogleSale['outcome']>(sale?.outcome || 'pending');
+  const [outcome, setOutcome] = useState<CalendarChoice>(sale ? undatedReason(sale) || sale.outcome : 'pending');
   const [proposal, setProposal] = useState(sale?.proposal_made || false);
   const [qualified, setQualified] = useState(sale?.qualified == null ? '' : String(sale.qualified));
   const [startsAt, setStartsAt] = useState(localStamp(sale?.starts_at || event?.start?.dateTime));
@@ -54,7 +54,7 @@ export default function GoogleSaleModal({ clientId, event, sale, leads, admin, o
   const [value, setValue] = useState(String(sale?.contract_value || ''));
   const [cash, setCash] = useState(String(sale?.collected_amount || ''));
   const [cashAt, setCashAt] = useState(localStamp(sale?.collected_at || new Date().toISOString()));
-  const [note, setNote] = useState(sale?.note || '');
+  const [note, setNote] = useState(sale ? saleDetails(sale) : '');
   const [busy, setBusy] = useState(false); const lock = useRef(false);
   const [error, setError] = useState('');
   const discoveryKey = sale?.google_key || (event ? googleSaleKey(event) : '');
@@ -103,12 +103,12 @@ export default function GoogleSaleModal({ clientId, event, sale, leads, admin, o
         google_key: sale?.google_key || googleSaleKey(event!), google_event_id: sale?.google_event_id || event!.id,
         title: sale?.title || event?.summary || contact, contact_name: contact.trim(),
         starts_at: iso(startsAt) || '', booked_at: sale ? sale.booked_at : event?.originalStartTime ? null : event?.created || null,
-        proposal_made: outcome === 'won' || proposal, lead_id: leadId || null, appointment_type: type, revenue_type: revenueType, outcome,
-        qualified: outcome === 'closing_booked' ? true : type === 'discovery' && qualified !== '' ? qualified === 'true' : null,
+        proposal_made: outcome === 'won' || (['lost','follow_up'].includes(outcome) && proposal), lead_id: leadId || null, appointment_type: type, revenue_type: revenueType, ...persistChoice(outcome, note),
+        qualified: outcome === 'closing_booked' ? true : type === 'discovery' && ['won','lost','follow_up'].includes(outcome) && qualified !== '' ? qualified === 'true' : null,
         next_action_at: ['follow_up', 'rescheduled'].includes(outcome) ? iso(next) : null,
         contract_value: outcome === 'won' ? Number(value) : 0,
         collected_amount: outcome === 'won' ? Number(cash) : 0,
-        collected_at: outcome === 'won' && Number(cash) > 0 ? iso(cashAt) : null, note: note.trim(),
+        collected_at: outcome === 'won' && Number(cash) > 0 ? iso(cashAt) : null,
       };
       const invalid = validateGoogleSale(payload);
       if (invalid) { setError(invalid); return; }
@@ -172,19 +172,24 @@ export default function GoogleSaleModal({ clientId, event, sale, leads, admin, o
           {event?.start?.dateTime && <small>{new Date(event.start.dateTime).toLocaleString('it-IT', {timeZone: 'Europe/Rome', dateStyle: 'medium', timeStyle: 'short'})} · Google Calendar</small>}
           <label>Contatto<input required value={contact} onChange={e => setContact(e.target.value)} /></label>
           <div className="google-sale-grid">
-            <label>Tipo di appuntamento<select disabled={!!bookedClosing.current} value={type} onChange={e => {
+            {type && !editType ? <div className="calendar-known-type">
+              <strong>{{demo: 'Closing / demo', discovery: 'Discovery', follow_up: 'Follow-up post closing'}[type]}</strong>
+              <button type="button" className="btn small" disabled={!!bookedClosing.current} onClick={() => setEditType(true)}>Cambia tipo</button>
+            </div> : <label>Tipo di appuntamento<select disabled={!!bookedClosing.current} value={type} onChange={e => {
               const nextType = e.target.value as typeof type;
               setType(nextType);
               if (nextType !== 'discovery' && outcome === 'closing_booked') setOutcome('pending');
-            }}><option value="">Scegli il tipo</option><option value="demo">Closing / demo</option><option value="discovery">Discovery</option><option value="follow_up">Follow-up post closing</option></select></label>
+            }}><option value="">Scegli il tipo</option><option value="demo">Closing / demo</option><option value="discovery">Discovery</option><option value="follow_up">Follow-up post closing</option></select></label>}
             {type !== "discovery" && <label>Tipo di vendita<select value={revenueType} onChange={e => setRevenueType(e.target.value as typeof revenueType)}><option value="new">Nuovo cliente</option><option value="renewal">Rinnovo</option><option value="upsell">Upsell</option></select></label>}
           </div>
 
           {sale && event?.start?.dateTime && localStamp(event.start.dateTime) !== startsAt && <p className="notice">La data su Google è cambiata. <button type="button" className="btn small" onClick={() => setStartsAt(localStamp(event.start?.dateTime))}>Usa il nuovo orario Google</button></p>}
           <label>Com’è andata?<select disabled={!!bookedClosing.current} value={outcome} onChange={e => setOutcome(e.target.value as typeof outcome)}>
             {type === 'discovery' && <option value="closing_booked" disabled={beforeStart}>Closing prenotata</option>}
-            {Object.entries(saleOutcomes).filter(([key]) => key !== 'closing_booked').map(([key, label]) => <option key={key} value={key} disabled={beforeStart && !googleOutcomesBeforeStart.includes(key as GoogleSaleOutcome)}>{beforeStart && key === 'no_show' ? 'No-show preannunciato' : type === 'demo' && key === 'won' ? CLOSING_WON_LABEL : label}</option>)}
+            {Object.entries(undatedLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+            {Object.entries(saleOutcomes).filter(([key]) => key !== 'closing_booked').map(([key, label]) => <option key={key} value={key} disabled={beforeStart && (key === 'no_show' || !googleOutcomesBeforeStart.includes(key as GoogleSaleOutcome))}>{key === 'rescheduled' ? 'Rimandato · nuova data' : key === 'no_show' ? 'No-show · non presentato' : type === 'demo' && key === 'won' ? CLOSING_WON_LABEL : label}</option>)}
           </select></label>
+          {outcome === 'postponed' && <small>Puoi salvare senza un orario. Quando lo conosci, scegli «Rimandato · nuova data».</small>}
           {outcome === 'closing_booked' && <>
             <label>Closing<select value={closingMode} disabled={!!bookedClosing.current} onChange={e => setClosingMode(e.target.value as typeof closingMode)}>
               <option value="new">Prenota una nuova Closing</option>

@@ -43,7 +43,7 @@ test("Google personale ed escluso restano grigi, vendita salvata usa lo stile CR
   assert.equal(display(sale).skipAsNext, false);
   assert.equal(display({...sale, outcome:"no_show"}).state, "absent");
   assert.equal(display({...sale, outcome:"won"}).state, "won");
-  assert.equal(display({...sale, outcome:"lost"}).state, "held");
+  assert.equal(display({...sale, outcome:"lost"}).state, "negative");
   assert.equal(display({...sale, appointment_type:"follow_up"}).label, "Follow-up");
 });
 test("riconosce copie e ID precedenti senza associare due occorrenze diverse", () => {
@@ -83,7 +83,7 @@ test("scheda commerciale identica nei campi condivisi, dettaglio Meet e note sep
   const native = render(AppointmentFacts, {at:sale.starts_at,minutes:30,status:"Da svolgere",assigned:sale.assigned_to,lead,note:sale.note});
   const external = render(GoogleAppointmentFacts,{event,sale,lead});
   assert.ok(external.startsWith(native.slice(0,-5)));
-  for (const value of ["Quando","30 minuti","Stato","Assegnato a","Venditore","Centro blu",lead.phone,lead.email,lead.notes,sale.note,event.hangoutLink,"anna@example.test"]) assert.ok(external.includes(value),value);
+  for (const value of ["Quando","30 minuti","Esito","Assegnato a","Venditore","Centro blu",lead.phone,lead.email,lead.notes,sale.note,event.hangoutLink,"anna@example.test"]) assert.ok(external.includes(value),value);
   assert.ok(!external.includes("<small>+39 333 000 0001</small>"));
   const other = render(GoogleAppointmentFacts,{event:{...event,organizer:{displayName:"Responsabile"}},sale,lead:{...lead,phone:"3330000002"}});
   assert.ok(other.includes("Responsabile") && other.includes("<small>+39 333 000 0001</small>") && other.includes("3330000002"));
@@ -91,4 +91,62 @@ test("scheda commerciale identica nei campi condivisi, dettaglio Meet e note sep
   assert.match(separate,/Nessun lead collegato/);
   assert.ok(!separate.includes(lead.email));
   assert.ok(separate.includes("<small>+39 333 000 0001</small>"));
+});
+
+const { crmResult, nextLeadStep } = fixture("calendarOutcomes.ts");
+const { EventButton } = fixture("CalendarSchedule.tsx", { "./dates": {}, "./calendarLayout": {} });
+
+test("una setting non interessata resta rossa anche se svolta, con esito leggibile nella scheda breve", () => {
+  const result = crmResult({appointment_type: "setting", appointment_status: "held", appointment_outcome: "not_interested"});
+  assert.deepEqual(result, {state:"negative", label:"Non interessato"});
+  const html = renderToStaticMarkup(createElement(EventButton, {compact:true, event:{
+    at:"2026-12-14T10:30:00Z", title:"Centro", kind:"crm", subtitle:"Setting · Non interessato",
+    state:result.state, badge:result.label,
+  }}));
+  assert.match(html, /data-state="negative"/);
+  assert.match(html, />Non interessato<\/span>/);
+  assert.match(html, />11:30<\/time>/);
+});
+
+test("distingue la disdetta dalla mancata risposta e dal no-show", () => {
+  const missed = { appointment_status:"no_show", appointment_type:"discovery", appointment_outcome:"no_answer" };
+  assert.equal(crmResult(missed).label,"No-show");
+  assert.equal(crmResult({...missed,appointment_type:"setting"}).label,"Non risponde");
+  assert.equal(crmResult({...missed,appointment_outcome:"no_show"}).label,"Disdetta");
+  assert.equal(crmResult({...missed,appointment_outcome:"no_show",appointment_type:"demo"}).label,"No-show");
+  assert.equal(crmResult({appointment_status:"held",appointment_outcome:"answered"}).label,"Ha risposto");
+  assert.equal(crmResult({appointment_status:"held",appointment_outcome:"not_qualified"}).state,"negative");
+  assert.equal(crmResult({appointment_status:"scheduled"}).state,undefined);
+});
+
+test("dalla setting del 14 trova la discovery del 22 anche fuori settimana, solo per lo stesso lead", () => {
+  const now = Date.parse("2026-12-14T11:00:00Z");
+  const task = {id:"next",lead_id:"one",appointment_type:"discovery",due_at:"2026-12-22T11:00:00Z"};
+  const earlier = {...task,due_at:"2026-12-15T11:00:00Z"};
+  const tasks = [task,{...earlier,lead_id:"other"},{...earlier,id:"selected"},
+    {...earlier,appointment_status:"no_show"},{...earlier,appointment_status:"cancelled"},
+    {...earlier,completed_at:earlier.due_at},{...earlier,appointment_type:null}];
+  const next = nextLeadStep("one",tasks,[sale],"selected",now);
+  assert.deepEqual(next,{at:task.due_at,label:"Discovery"});
+  assert.match(fixture("CalendarAppointmentFacts.tsx", {"./calendarSales":sales,"./leadNotes":{}}).formatDateTime(next.at), /martedì 22 dicembre.*12:00/);
+  assert.equal(nextLeadStep("one",[],[sale],"selected",now).at,sale.starts_at);
+  assert.equal(nextLeadStep("other",[],[sale],"selected",now),undefined);
+});
+
+test("rinvio senza data e disdetta conservano nota e prenotazione, senza call, incasso o no-show", () => {
+  for (const reason of ["postponed","cancelled"]) {
+    const saved = {...sale,booked_at:sale.starts_at,...core.persistChoice(reason,"Nota\nseconda riga")};
+    const info = sales.googleAppointment(event,saved);
+    assert.equal(info.kind,"crm");
+    assert.equal(info.state,reason === "postponed" ? "moved" : "cancelled");
+    assert.equal(info.skipAsNext,true);
+    assert.equal(core.undatedReason(saved),reason);
+    assert.equal(info.note,"Nota\nseconda riga");
+    assert.deepEqual(core.googleSaleMetrics(saved,"2035-01-15"),{discoveryBooked:1});
+    assert.equal(core.undatedReason(core.persistChoice("no_show",info.note)),undefined);
+    assert.equal(nextLeadStep("one",[],[saved],"current"),undefined);
+  }
+  assert.equal(sales.suggestedType(event),"discovery");
+  assert.equal(sales.suggestedType({summary:"Follow-up post closing"}),"follow_up");
+  assert.equal(sales.suggestedType({summary:"Evento privato"}),"");
 });

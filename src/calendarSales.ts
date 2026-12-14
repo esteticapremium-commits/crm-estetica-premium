@@ -1,5 +1,5 @@
 import type { GoogleEvent } from "./calendarGoogle";
-import { googleSaleKey, saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
+import { googleSaleKey, saleHeld, saleStatus, undatedReason, saleDetails, type GoogleSale } from "./googleSales";
 import type { Lead } from "./types";
 
 export function indexCalendarSales(sales: GoogleSale[]) {
@@ -11,22 +11,26 @@ export function indexCalendarSales(sales: GoogleSale[]) {
 }
 
 export function googleAppointment(event: GoogleEvent, record?: GoogleSale) {
-  const sale = record?.outcome === "excluded" ? undefined : record;
+  const reason = record && undatedReason(record);
+  const sale = record?.outcome === "excluded" && !reason ? undefined : record;
   const at = event.start?.dateTime || event.start?.date || "";
   const endAt = event.end?.dateTime || event.end?.date || event.start?.date || "";
   const duration = (Date.parse(endAt) - Date.parse(at)) / 60000;
   const label = sale && ({ discovery: "Discovery", demo: "Closing video", follow_up: "Follow-up" } as const)[sale.appointment_type];
   const status = sale && (sale.outcome === "pending"
     ? Date.parse(at) > Date.now() ? "Da svolgere" : "Da completare"
-    : sale.outcome === "no_show" ? "No-show" : saleOutcomes[sale.outcome]);
+    : saleStatus(sale));
   return {
-    at, endAt, label, status, sale,
+    at, endAt, label, status, sale, note: sale && saleDetails(sale),
     minutes: event.start?.dateTime && duration > 0 ? Math.round(duration) : null,
     changed: Boolean(sale && event.start?.dateTime && Date.parse(at) !== Date.parse(sale.starts_at)),
     title: sale?.contact_name || event.summary || "Impegno Google",
     subtitle: sale ? `${label} · ${status}` : "Google personale",
     kind: sale ? "crm" as const : "google" as const,
-    state: sale?.outcome === "won" ? "won" as const : sale?.outcome === "no_show" ? "absent" as const
+    state: reason === "postponed" || sale?.outcome === "rescheduled" ? "moved" as const
+      : reason === "cancelled" || (sale?.outcome === "no_show" && sale.early_no_show) ? "cancelled" as const
+      : sale?.outcome === "lost" ? "negative" as const
+      : sale?.outcome === "won" ? "won" as const : sale?.outcome === "no_show" ? "absent" as const
       : sale && saleHeld(sale) ? "held" as const : undefined,
     skipAsNext: Boolean(sale && sale.outcome !== "pending"),
   };
@@ -61,4 +65,13 @@ export function suggestedBookingLead(leads: Lead[], fields: ReturnType<typeof bo
     (fields.email && lead.email?.toLowerCase() === fields.email.toLowerCase()) ||
     (name.length >= 5 && normalize(lead.name) === name));
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+
+export function suggestedType(event?: GoogleEvent): GoogleSale["appointment_type"] | "" {
+  const title = event?.summary || "";
+  const infer = (text: string) => /\bfollow[ -]?up\b/i.test(text) ? "follow_up" as const
+    : /\bdiscovery\b/i.test(text) ? "discovery" as const
+    : /\b(?:demo|closing)\b/i.test(text) ? "demo" as const : "";
+  return infer(title) || (bookingFields(event).discovery ? "discovery" : infer((event?.description || "").split(/<br|\n/i)[0]));
 }

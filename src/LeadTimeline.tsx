@@ -3,9 +3,9 @@ import { supabase } from "./supabaseClient";
 import { romeStamp } from "./dates";
 import { withTimeout } from "./async";
 import { instantlyHistoryNote } from "./leadNotes";
-import { googleSaleHistoryOutcomes, saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
+import { googleSaleHistoryOutcomes, saleHeld, saleStatus, undatedReason, saleDetails, type GoogleSale } from "./googleSales";
 import type { Contract, Lead, SalesRevenueEvent, Stage } from "./types";
-type CalendarOutcome = Pick<GoogleSale, "id" | "starts_at" | "appointment_type" | "outcome" | "qualified" | "assigned_to" | "note">;
+type CalendarOutcome = Pick<GoogleSale, "id" | "starts_at" | "appointment_type" | "outcome" | "qualified" | "assigned_to" | "note" | "early_no_show">;
 export type TimelineItem = { id: string; at: string | null; content: ReactNode };
 function sortKey(at: string | null) {
   if (!at) return "";
@@ -26,13 +26,13 @@ export default function LeadTimeline({lead, stages, activities, notes, contracts
     setCalendarOutcomes([]);
     setCalendarError("");
     const query = supabase.from("google_sales_appointments")
-      .select("id,starts_at,appointment_type,outcome,qualified,assigned_to,note")
+      .select("id,starts_at,appointment_type,outcome,qualified,assigned_to,note,early_no_show")
       .eq("client_id", clientId).eq("lead_id", leadId)
-      .in("appointment_type", ["discovery", "demo"]).in("outcome", googleSaleHistoryOutcomes)
+      .in("appointment_type", ["discovery", "demo"]).in("outcome", [...googleSaleHistoryOutcomes, "excluded"])
       .order("starts_at", { ascending: false }).order("id").limit(500);
     void withTimeout(query).then(({ data, error }) => {
       if (error) throw error;
-      if (active) setCalendarOutcomes((data as CalendarOutcome[]) ?? []);
+      if (active) setCalendarOutcomes(((data as CalendarOutcome[]) ?? []).filter(s => s.outcome !== "excluded" || undatedReason(s)));
     }).catch(() => {
       if (active) setCalendarError("Esiti Google Calendar non disponibili. Riapri lo storico per riprovare.");
     });
@@ -53,12 +53,12 @@ export default function LeadTimeline({lead, stages, activities, notes, contracts
       id: "google-sale-" + sale.id,
       at: sale.starts_at,
       content: <>
-        <b>{sale.appointment_type === "discovery" ? "Discovery" : "Closing"} · {saleHeld(sale) ? "Svolta" : "No-show"}</b>
+        <b>{sale.appointment_type === "discovery" ? "Discovery" : "Closing"} · {saleHeld(sale) ? "Svolta" : saleStatus(sale)}</b>
         <small>{romeStamp(sale.starts_at)} · Google Calendar{sale.assigned_to ? " · " + sale.assigned_to : ""}</small>
-        <small>{saleOutcomes[sale.outcome]}{sale.appointment_type === "discovery" && sale.qualified !== null
+        {saleHeld(sale) && <small>{saleStatus(sale)}{sale.appointment_type === "discovery" && sale.qualified !== null
           ? (sale.qualified ? " · In target" : " · Fuori target")
-          : ""}</small>
-        {sale.note && <p>{sale.note}</p>}
+          : ""}</small>}
+        {saleDetails(sale) && <p>{saleDetails(sale)}</p>}
       </>,
     })),
     ...notes.map((note, i) => {

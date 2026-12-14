@@ -29,6 +29,6 @@ export function AppointmentOutcomeChoices({ type, value, disabled, beforeStart =
       data-outcome={outcome}
       aria-pressed={value === outcome}
       onClick={() => onChange(outcome)}
-    >{beforeStart ? "No-show preannunciato" : outcome === "no_show" && (type === "setting" || type === "discovery") ? "Disdetta" : type === "setting" && outcome === "no_answer" ? "Non risponde" : labels[outcome]}</button>)}
+    >{outcome === "no_show" && (type === "setting" || type === "discovery") ? "Disdetta" : beforeStart ? "No-show preannunciato" : type === "setting" && outcome === "no_answer" ? "Non risponde" : labels[outcome]}</button>)}
   </div>;
 }

@@ -1,6 +1,6 @@
 import { romeDay as dayInRome } from "./dates";
 import type { DailyNumbers } from "./dailySales";
-import { firstNewSaleIds, googleSaleMetrics, isCalendarClosingRevenue, isGoogleRevenue, saleHeld, saleOutcomes, type GoogleSale } from "./googleSales";
+import { firstNewSaleIds, googleSaleMetrics, isCalendarClosingRevenue, isGoogleRevenue, saleHeld, saleStatus, type GoogleSale } from "./googleSales";
 import { activityEventType, activityTimestamp, isHeldClosing } from "./salesKpi";
 import type { Contract, Lead, LeadActivity, SalesCost, SalesOutreachEvent, SalesRevenueEvent, SalesTask } from "./types";
 
@@ -468,7 +468,7 @@ export function calculateKpiRows({
         (row[key as keyof Omit<DailyKpi, 'day'>] as number) += value;
       });
     }
-    const proof = {id:sale.id, leadId:sale.lead_id, owner:sale.assigned_to, label:`Google · ${sale.contact_name} · ${sale.appointment_type === 'follow_up' ? 'Follow-up post closing · ' : ''}${saleOutcomes[sale.outcome]}`};
+    const proof = {id:sale.id, leadId:sale.lead_id, owner:sale.assigned_to, label:`Google · ${sale.contact_name} · ${sale.appointment_type === 'follow_up' ? 'Follow-up post closing · ' : ''}${saleStatus(sale)}`};
     if (sale.appointment_type !== 'follow_up' && bookingDay && inRange(bookingDay)) evidence.push({...proof,kind:sale.appointment_type === 'discovery' ? 'discovery' : 'closing',at:sale.booked_at!,scheduled:sale.starts_at});
     if (inRange(eventDay) && saleHeld(sale)) evidence.push({...proof,id:`${sale.id}:held`,kind:'held',at:sale.starts_at});
   });

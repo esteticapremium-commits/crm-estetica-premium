@@ -18,7 +18,7 @@ export function AppointmentFacts({ at, minutes, status, assigned, host, lead, no
   return <>
     <div><dt>Quando</dt><dd>{formatDateTime(at)}</dd></div>
     <div><dt>Durata</dt><dd>{minutes ? `${minutes} minuti` : "Non indicata"}</dd></div>
-    <div><dt>Stato</dt><dd>{status}</dd></div>
+    <div><dt>Esito</dt><dd>{status}</dd></div>
     <div><dt>Assegnato a</dt><dd>{assigned || "Non assegnato"}</dd></div>
     {host && <div><dt>Conduce</dt><dd>{host}</dd></div>}
     {lead && <div className="calendar-fact-full"><dt>Lead</dt><dd>
@@ -45,7 +45,7 @@ export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes }
   return <>
     <AppointmentFacts at={info.at} minutes={info.minutes} status={info.status || "Da verificare"} assigned={sale.assigned_to}
       host={event.organizer?.displayName || event.organizer?.email}
-      lead={lead} note={sale.note} showNotes={showNotes} />
+      lead={lead} note={info.note} showNotes={showNotes} />
     {!lead && <div className="calendar-fact-full"><dt>Lead</dt><dd>{!sale.lead_id ? "Nessun lead collegato"
       : loading ? "Caricamento…" : "Lead collegato non disponibile"}</dd></div>}
     {!!booking.length && <div className="calendar-fact-full"><dt>Prenotazione Google</dt>

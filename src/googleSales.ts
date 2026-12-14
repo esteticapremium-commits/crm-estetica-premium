@@ -51,11 +51,11 @@ export function validateGoogleSale(sale: Pick<GoogleSale, 'contact_name' | 'star
 export function googleSaleMetrics(sale: GoogleSale, day: string, now = new Date()) {
   const romeDay = (at: string) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' });
   const result: Record<string, number> = {};
-  if (sale.outcome === 'excluded') return result;
+  if (sale.outcome === 'excluded' && !undatedReason(sale)) return result;
   const add = (key: string) => { result[key] = (result[key] || 0) + 1; };
   const prefix = sale.appointment_type === 'follow_up' ? 'followUp' : sale.appointment_type === 'discovery' ? 'discovery' : sale.revenue_type === 'new' ? 'demo' : 'demoClient';
   if (sale.booked_at && romeDay(sale.booked_at) === day) add(`${prefix}Booked`);
-  if (romeDay(sale.starts_at) !== day) return result;
+  if (sale.outcome === 'excluded' || romeDay(sale.starts_at) !== day) return result;
   if (sale.outcome !== 'rescheduled' && (sale.outcome === 'no_show' || new Date(sale.starts_at) <= now)) add(`${prefix}Scheduled`);
   if (saleHeld(sale)) {
     add(`${prefix}Held`); add(`${prefix}HeldBooked`);
@@ -87,4 +87,37 @@ export function firstNewSaleIds(sales: GoogleSale[], revenue: Array<{id:string; 
   const seen=new Set<string>(); const ids=new Set<string>();
   for(const c of candidates) { if(c.lead && seen.has(c.lead)) continue; ids.add(c.key); if(c.lead)seen.add(c.lead); }
   return ids;
+}
+
+// The current RPC requires a date for rescheduled. Keep undated changes out
+// of attendance results, with a reversible first line in the existing note.
+export const undatedLabels = {
+  cancelled: 'Disdetta',
+  postponed: 'Rimandato · data da definire',
+} as const;
+type Undated = keyof typeof undatedLabels;
+export type CalendarChoice = GoogleSaleOutcome | Undated;
+type SaleState = Pick<GoogleSale, 'outcome'> & Partial<Pick<GoogleSale, 'note' | 'early_no_show'>>;
+const prefix = (reason: Undated) => '[Calendario · ' + undatedLabels[reason] + ']';
+export function undatedReason(sale: SaleState): Undated | undefined {
+  if (sale.outcome !== 'excluded') return;
+  const first = sale.note?.split('\n', 1)[0];
+  return (Object.keys(undatedLabels) as Undated[]).find(key => first === prefix(key));
+}
+export function saleDetails(sale: SaleState) {
+  const reason = undatedReason(sale);
+  const note = sale.note || '';
+  return reason ? note.slice(prefix(reason).length).trimStart() : note;
+}
+export function persistChoice(choice: CalendarChoice, note: string) {
+  if (choice === 'cancelled' || choice === 'postponed') {
+    return { outcome: 'excluded' as const, note: [prefix(choice), note.trim()].filter(Boolean).join('\n') };
+  }
+  return { outcome: choice, note: note.trim() };
+}
+export function saleStatus(sale: SaleState) {
+  const reason = undatedReason(sale);
+  if (reason) return undatedLabels[reason];
+  if (sale.outcome === 'no_show') return sale.early_no_show ? 'Disdetta' : 'No-show';
+  return saleOutcomes[sale.outcome];
 }

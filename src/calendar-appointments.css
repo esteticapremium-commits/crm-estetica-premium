@@ -280,14 +280,6 @@
 .calendar-page .calendar-create select,
 .calendar-page .calendar-event-edit input { min-height: 44px; }
 .calendar-page .schedule-agenda section.today { border-color: var(--ep-brand); }
-.calendar-page .schedule-event[data-state="won"] {
-  border-left-color: var(--ep-success);
-  background: var(--ep-success-soft);
-}
-.calendar-page .schedule-event[data-state="absent"] {
-  border-left-color: var(--ep-danger);
-}
-.calendar-page .schedule-event[data-state="held"] { border-left-color: var(--ep-success); }
 @media (max-width: 760px) {
   .theme-premium.platform-shell .calendar-page .calendar-appointment-dialog { max-height: calc(100dvh - 14px); }
   .calendar-page .calendar-create input,
@@ -340,4 +332,91 @@
 @media (max-width: 500px) {
   .call-notes-bar strong { flex: 1 0 100%; }
   .call-notes-bar .btn.small { min-height: 44px; flex: 1; justify-content: center; }
+}
+
+/* The first line remains visible even on short calls and overlapping events. */
+.calendar-page .calendar-time-row,
+.calendar-page .calendar-result,
+.calendar-page .calendar-known-type,
+.calendar-page .calendar-views {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.calendar-page .calendar-time-row { width: 100%; justify-content: space-between; flex: none; }
+.calendar-page .calendar-result {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 700;
+  gap: 3px;
+  color: var(--result-ink);
+}
+.calendar-result span:first-child { font-size: 15px; }
+.calendar-result span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.calendar-page .schedule-event.compact .calendar-result { font-size: 10px; }
+.calendar-page .schedule-event[data-state="negative"],
+.calendar-page .schedule-event[data-state="absent"] {
+  --result-ink: #a02132;
+  --result-bg: #fff0ef;
+  --result-line: #d1434b;
+}
+.calendar-page .schedule-event[data-state="held"],
+.calendar-page .schedule-event[data-state="won"] {
+  --result-ink: #176044;
+  --result-bg: #ebf7ef;
+  --result-line: #268259;
+}
+.calendar-page .schedule-event[data-state="cancelled"] {
+  --result-ink: #894400;
+  --result-bg: #fff5df;
+  --result-line: #cb7708;
+}
+.calendar-page .schedule-event[data-state="moved"] {
+  --result-ink: #25578e;
+  --result-bg: #ebf4ff;
+  --result-line: #397cc1;
+}
+.theme-premium .calendar-page .schedule-event[data-state] {
+  border-color: color-mix(in srgb, var(--result-line) 22%, var(--ep-surface-raised));
+  border-left: 4px solid var(--result-line);
+  background: var(--result-bg);
+  color: #242025;
+}
+.theme-premium .calendar-page .schedule-event[data-state] small { color: var(--result-ink); }
+.theme-premium .calendar-page .schedule-agenda .schedule-event { height: auto; }
+.calendar-page .calendar-views {
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+  background: var(--ep-surface-muted);
+  border: 1px solid var(--ep-border);
+}
+.calendar-views button {
+  border: 0; border-radius: 7px; background: transparent; padding: 8px 12px;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--ep-muted); cursor: pointer;
+}
+.calendar-views button[aria-pressed="true"] { background: var(--ep-brand); color: white; }
+.calendar-page .calendar-known-type { justify-content: space-between; }
+.calendar-page .calendar-lead-status {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 14px;
+  background: var(--ep-brand-soft);
+  color: var(--ep-brand);
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.calendar-lead-status small { display: block; font-size: 12px; margin-bottom: 4px; }
+.calendar-lead-status strong { display: block; font-size: 14px; }
+.calendar-lead-status time { display: block; margin-top: 3px; }
+@media (max-width: 600px) {
+  .calendar-page .calendar-compact-bar > div:first-child { flex-basis: 100%; }
+  .calendar-page .calendar-views { order: 4; width: 100%; }
+  .calendar-views button { flex: 1; }
+  .calendar-page .calendar-options { margin-left: auto; }
+  .calendar-page .calendar-compact-bar { gap: 6px; }
+  .calendar-page .calendar-lead-status { gap: 10px; padding: 12px; }
 }
