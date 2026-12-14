@@ -63,3 +63,14 @@ test('ricerca lead anche oltre il primo migliaio, per accenti, telefono ed email
  }
  assert.equal(exports.calendarLeadMatches(leads, '   ').length, 0);
 });
+
+test('in agenda unisce orari di Roma e UTC in ordine cronologico dopo gli eventi giornalieri',()=>{
+ const events = [
+  {at:'2026-12-14T10:00:00Z'},
+  {at:'2026-12-14T10:30:00+01:00'},
+  {at:'2026-12-14',allDay:true},
+  {at:'2026-12-14T09:00:00+00:00'},
+ ];
+ const ordered = [...events].sort(exports.compareAgendaTimes);
+ assert.deepEqual(ordered,[events[2],events[3],events[1],events[0]]);
+});

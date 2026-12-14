@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { CalendarState } from "./calendarOutcomes";
 import { romeDay } from "./dates";
-import { layoutIntervals, nextTimedEvent, romeMinutes } from "./calendarLayout";
+import { compareAgendaTimes, layoutIntervals, nextTimedEvent, romeMinutes } from "./calendarLayout";
 
 export type DisplayEvent = {
   id: string;
@@ -81,7 +81,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
   });
   const week = days.map(date => {
     const day = romeDay(date);
-    const dailyEvents = forDay(day).sort((a, b) => a.at.localeCompare(b.at));
+    const dailyEvents = forDay(day).sort(compareAgendaTimes);
     const placed = layoutIntervals(dailyEvents.filter(event => !event.allDay).map(event => {
       const start = romeDay(event.at) < day ? 0 : romeMinutes(event.at);
       const end = romeDay(event.endAt) > day ? 1440 : romeMinutes(event.endAt);
@@ -114,7 +114,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
       {week.map(({ day, date, dailyEvents }) => <section key={day} className={day === today ? "today" : undefined}>
         <header>
           <b>{date.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}</b>
-          <button className="btn" type="button" onClick={() => onCreate(date)}>+ Appuntamento</button>
+          <button className="btn" type="button" onClick={() => onCreate(date)} aria-label={"+ Appuntamento " + date.toLocaleDateString("it-IT")}>+<span> Appuntamento</span></button>
         </header>
         {dailyEvents.map(event => <div key={event.id}><EventButton event={event} /></div>)}
         {!dailyEvents.length && <p className="muted">Nessun appuntamento</p>}

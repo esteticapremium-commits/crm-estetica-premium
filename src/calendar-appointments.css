@@ -420,3 +420,13 @@
   .calendar-page .calendar-compact-bar { gap: 6px; }
   .calendar-page .calendar-lead-status { gap: 10px; padding: 12px; }
 }
+.theme-premium .calendar-page .schedule-agenda { grid-template-columns: minmax(0, 1fr); }
+.theme-premium .calendar-page .schedule-agenda section { min-width: 0; }
+.theme-premium .calendar-page .schedule-agenda .calendar-result span:last-child { white-space: normal; text-align: right; }
+@media (max-width: 600px) {
+  .theme-premium .calendar-page .schedule-agenda section { padding: 10px; }
+  .theme-premium .calendar-page .schedule-agenda header { align-items: center; margin-bottom: 6px; }
+  .theme-premium .calendar-page .schedule-agenda header button { font-size: 19px; width: 40px; min-height: 40px; padding: 0; }
+  .theme-premium .calendar-page .schedule-agenda header button span { display: none; }
+  .theme-premium .calendar-page .schedule-agenda .schedule-event { padding: 9px; }
+}

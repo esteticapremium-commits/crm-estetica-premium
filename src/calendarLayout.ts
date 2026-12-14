@@ -41,3 +41,9 @@ export function calendarLeadMatches<T extends {name: string | null; email: strin
   const query = leadSearchText(search);
   return query ? leads.filter(leadSearchMatcher(query, ["name", "email", "phone"])) : [];
 }
+
+// Google and CRM timestamps may use different offsets for the same day.
+type AgendaTime = { at: string; allDay?: boolean };
+export function compareAgendaTimes(a: AgendaTime, b: AgendaTime) {
+  return Number(!!b.allDay) - Number(!!a.allDay) || Date.parse(a.at) - Date.parse(b.at);
+}
