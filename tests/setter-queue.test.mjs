@@ -59,3 +59,14 @@ test("Da fare adesso mostra prima i nuovi, poi i richiami di oggi e gli scaduti"
   assert.equal(JSON.stringify(work.map(group => group.id)), JSON.stringify(["new", "today", "overdue"]));
   assert.equal(JSON.stringify(work.flatMap(group => group.leads)), JSON.stringify([newLead, afternoon, yesterday, morning]));
 });
+
+test("la pipeline setting conta solo i tentativi consecutivi, con precedenza alle prenotazioni e ai richiami", () => {
+  const { settingColumn } = load("src/setterQueue.ts", { "./dates": load("src/dates.ts") });
+  const calls = Array(4).fill({ outcome: "no_answer" });
+  const row = lead("follow_up", { calls, last_outcome: "no_answer" });
+  assert.equal(settingColumn(row), "last_attempts");
+  assert.equal(settingColumn({ ...row, calls: calls.slice(1) }), "first_attempts");
+  assert.equal(settingColumn({ ...row, calls: [calls[0], { outcome: "answered" }, ...calls] }), "first_attempts");
+  assert.equal(settingColumn({ ...row, callback_at: "2026-12-23" }), "follow_up");
+  for (const state of ["new", "not_interested", "booked"]) assert.equal(settingColumn({ ...row, state }), state);
+});

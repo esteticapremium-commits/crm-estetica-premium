@@ -58,3 +58,25 @@ export function setterWorkQueue<T extends QueueEntry>(queue: T[], today: string,
     { id: "overdue", title: "Richiami scaduti", leads: overdue.sort(byCallback) },
   ];
 }
+
+// The assignment remains a follow_up. Only genuine calls count towards the two attempt columns.
+export const settingBoardColumns = [
+  ["new", "SETTING", "#8b5cf6"],
+  ["follow_up", "RECALL", "#b48736"],
+  ["first_attempts", "NO ANSWER 1-3", "#dc5252"],
+  ["last_attempts", "NO ANSWER 4-5", "#334155"],
+  ["booked", "DISCOVERY", "#159864"],
+  ["not_interested", "LOST", "#be3646"],
+] as const;
+export type SettingColumn = typeof settingBoardColumns[number][0];
+export type SettingCall = { at: string; outcome: "answered" | "no_answer" | "not_interested" };
+
+export function missedAttempts(calls: SettingCall[] = []) {
+  const answered = calls.findIndex(call => call.outcome !== "no_answer");
+  return answered < 0 ? calls.length : answered;
+}
+
+export function settingColumn(lead: QueueEntry & { calls?: SettingCall[]; last_outcome: string | null }): SettingColumn {
+  if (lead.state !== "follow_up" || lead.callback_at || lead.last_outcome !== "no_answer") return lead.state;
+  return missedAttempts(lead.calls) >= 4 ? "last_attempts" : "first_attempts";
+}

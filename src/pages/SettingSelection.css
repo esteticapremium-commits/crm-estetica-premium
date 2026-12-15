@@ -36,11 +36,7 @@
 }
 
 .theme-premium.platform-shell .board-wrap.premium.setting-supervisor { overflow-y: auto; }
-.setting-supervisor .setter-page { flex: 0 0 auto; padding: 0; width: 100%; max-width: none; }
-.setting-supervisor .setter-pipeline-toolbar { margin-top: 12px; }
-.setting-supervisor .setter-operator .setter-card-main { cursor: pointer; }
-.setting-supervisor .setter-operator .setter-column-cards { max-height: 65dvh; overflow-y: auto; }
+.setting-supervisor .setter-page { padding: 0; width: 100%; max-width: none; }
 @media (max-width:760px) {
-  .setting-supervisor .setter-operator .setter-column-cards { max-height: none; }
   .setting-tabs button:first-child:nth-last-child(n+3) { flex-basis: 100%; }
 }

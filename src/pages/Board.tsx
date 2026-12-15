@@ -1,3 +1,4 @@
+import { PipelineContact } from "../PipelineContact";
 import { SettingContext, PickLead, SelectGroup, SettingTools, useSelection, useSettingSelection } from "./SettingSelection";
 import { settingStages } from "../settingSelection";
 import { normalizedLeadSource } from "../salesKpi";
@@ -29,7 +30,6 @@ const OperatorBoard = lazy(() => import("./Setter"));
 const LeadCallContext = createContext(new Map<string, LeadCallProgress>());
 const CALL_REFRESH_MS = 10_000;
 const cardAppointmentDate = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const cardArrivalDate = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", year: "numeric" });
 
 const WORK_FILTERS = [
   ["all", "Tutti"],
@@ -643,47 +643,15 @@ function LeadCardInner({
   const reminder = !step && lead.next_action_date;
   const idle = daysSinceLeadWork(lead, latestActivity);
   const isDead = ["LOST", "CLOSED"].includes(stageName);
-  const callablePhone = (lead.phone ?? "").trim().replace(/[^\d+*#,;]/g, "");
   return (
     <>
-      <div className="card-name-row">
-        <div className="card-identity">
-          <div className="name">{lead.name || "(senza nome)"}</div>
-          <time className="card-arrival" dateTime={lead.created_at}>Arrivato il {cardArrivalDate.format(new Date(lead.created_at))}</time>
-        </div>
-        {callablePhone && (
-          <a
-            className="card-call-button"
-            href={`tel:${callablePhone}`}
-            aria-label={`Chiama ${lead.name || callablePhone}`}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-          >
-            Chiama
-          </a>
-        )}
-      </div>
-      {lead.value ? (
-        <div className="deal-value">
-          € {Number(lead.value).toLocaleString("it-IT")}
-        </div>
-      ) : null}
-      {lead.phone && (
-        <div className="row">
-          <span aria-hidden="true">Tel</span>
-          <a href={`tel:${callablePhone}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-            {lead.phone}
-          </a>
-        </div>
-      )}
-      {lead.email && (
-        <div className="row">
-          <span aria-hidden="true">Email</span>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-            {lead.email}
-          </span>
-        </div>
-      )}
+      <PipelineContact lead={lead}>
+        {lead.value ? (
+          <div className="deal-value">
+            € {Number(lead.value).toLocaleString("it-IT")}
+          </div>
+        ) : null}
+      </PipelineContact>
       {(step || outcome || reminder) && <div className="card-next-step">
         {step && <div className={awaiting ? "card-step-line awaiting" : "card-step-line"}>
           <b>{step.type ? APPOINTMENT_SHORT_LABELS[step.type] + (awaiting ? " · Esito da registrare" : " · Prenotata") : "Da richiamare"}{step.priority ? " · Priorità" : ""}</b>

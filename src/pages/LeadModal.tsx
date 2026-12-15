@@ -2,7 +2,7 @@ import { findDeposit, transferDeposit } from "../depositTransfer";
 import { useHiddenPipeline } from "../pipelineVisibility";
 import SalesSetterHandoff from "./SalesSetterHandoff";
 import { awaitingOutcome } from "../appointmentWork";
-import { AppointmentOutcomeChoices, AppointmentTime } from "../AppointmentFields";
+import { AppointmentOutcomeChoices, LeadBookingForm } from "../AppointmentFields";
 import LeadTimeline from "../LeadTimeline";
 import LeadDateTimePicker from "../LeadDateTimePicker";
 import { appendLeadNote, NOTE_SEPARATOR, splitNoteHistory } from "../leadNotes";
@@ -1279,9 +1279,9 @@ export default function LeadModal({
                 </div>;
               })}
               {!settingOutcomeDraft && appointmentForm}
-              {booking && <div className="activity-box lead-appointment-draft" id="lead-booking-form">
-                <AppointmentTime type={booking.type} value={booking.due} disabled={busy} onChange={due => setBooking({ ...booking, due })} />
-                <details><summary>Opzioni</summary>
+              {booking && <LeadBookingForm type={booking.type} due={booking.due} note={booking.note} busy={busy}
+                onDue={due => setBooking({ ...booking, due })} onNote={note => setBooking({ ...booking, note })}
+                canConfirm={!!booking.due} onCancel={() => setBooking(null)} onConfirm={() => void saveBooking()}>
                   {booking.type !== "setting" && <label>Con chi<select value={booking.audience} disabled={busy} onChange={event => setBooking({ ...booking, audience: event.target.value as AppointmentAudience })}><option value="lead">Nuovo lead</option><option value="client">Già cliente</option></select></label>}
                   {lead?.assigned_to && meName && lead.assigned_to !== meName &&
                     <label>Chi conduce<select value={booking.host || (booking.type === "setting" ? meName : lead.assigned_to)} disabled={busy} onChange={event => setBooking({ ...booking, host: event.target.value })}>
@@ -1293,13 +1293,7 @@ export default function LeadModal({
                       {bookingReplies.map(reply => <option key={reply.id} value={reply.id}>{reply.channel} · {appointmentStamp(reply.occurred_at)}</option>)}
                     </select>
                   </label>}
-                  <label>Nota<textarea rows={2} value={booking.note} disabled={busy} onChange={event => setBooking({ ...booking, note: event.target.value })} /></label>
-                </details>
-                <div className="lead-appointment-actions">
-                  <button type="button" className="btn small" disabled={busy} onClick={() => setBooking(null)}>Annulla</button>
-                  <button type="button" className="btn small primary" disabled={busy || !booking.due} onClick={() => void saveBooking()}>Conferma prenotazione</button>
-                </div>
-              </div>}
+              </LeadBookingForm>}
               {!appointmentDraft && !booking && <div className="lead-appointment-actions lead-appointment-new">
                 {!pendingSetting && planAudienceAllowsProspect && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("setting")}>Prenota setting</button>}
                 {!hasDiscovery && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("discovery")}>Prenota discovery</button>}

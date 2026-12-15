@@ -40,21 +40,6 @@
 .setter-metric-grid article { border: 1px solid var(--ep-border, #e8dedb); border-radius: 12px; padding: 12px; }
 .setter-metric-grid article span { display: block; color: var(--ep-muted, var(--muted)); }
 .setter-metric-grid strong { display: block; margin-top: 4px; font-size: 24px; }
-.setter-filters { margin: 18px 0 12px; }
-.setter-filters input { min-width: 0; width: min(240px, 100%); }
-.setter-mobile-stages { display: none; }
-.setter-board { display: grid; grid-template-columns: repeat(4, minmax(195px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 12px; }
-.setter-column { padding: 12px; min-width: 0; }
-.setter-column h3 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 12px; font-size: 14px; }
-.setter-column h3 span { color: var(--ep-brand); font-variant-numeric: tabular-nums; }
-.setter-card { border: 1px solid var(--ep-border, #e8dedb); border-radius: 10px; margin-bottom: 8px; padding: 8px; display: flex; align-items: flex-start; gap: 4px; }
-.setter-card-main { background: transparent; border: 0; text-align: left; color: inherit; cursor: pointer; flex: 1; min-width: 0; padding: 4px; overflow-wrap: anywhere; }
-.setter-card-main strong, .setter-card-main small { display: block; }
-.setter-card-main small { margin-top: 3px; color: var(--ep-muted, var(--muted)); }
-.setter-card-main .setter-overdue { color: #9b391e; }
-.setter-dialog { max-width: min(520px, 94vw); }
-.setter-dialog .content { display: grid; gap: 12px; }
-.setter-dialog label textarea, .setter-dialog label input:not([type=checkbox]), .setter-dialog label select { display: block; width: 100%; margin-top: 4px; }
 .setter-notes {
   padding: 10px 12px; min-width: 0;
   border: 1px solid var(--ep-border); border-radius: 10px; background: var(--ep-surface-muted);
@@ -71,9 +56,6 @@
 .setter-note-history li { display: grid; gap: 4px; padding: 8px; background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: 8px; }
 .setter-note-history li div { display: flex; flex-wrap: wrap; gap: 3px 8px; color: var(--ep-muted); font-size: 12px; }
 .setter-note-history li p, .setter-last-outcome-note { white-space: pre-wrap; overflow-wrap: anywhere; }
-.theme-premium.platform-shell .modal.setter-dialog > .setter-dialog-footer { display: grid; justify-content: stretch; gap: 8px; }
-.setter-dialog-footer .notice { margin: 0; }
-.setter-dialog-footer .btn { justify-self: end; }
 .setter-instructions {
   box-sizing: border-box; width: min(700px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
   padding: 0; overflow: auto; background: var(--ep-surface, #fffdf9); color: var(--ep-ink-strong, #30272b);
@@ -98,11 +80,6 @@
   .setter-worker-stages { gap: 5px; }
   .setter-worker-stages > div { padding: 7px; }
   .theme-premium.platform-shell .setter-page :is(.setter-team, .setter-queue-heading) .btn { min-height: 44px; }
-  .platform-shell .setter-page :is(.setter-heading, .setter-card, .setter-mobile-stages, .setter-dialog, .setter-instructions) .btn,
-  .setter-page .setter-filters .segmented button { min-height: 44px; }
-  .theme-premium.platform-shell .setter-page .setter-card .btn.small {
-    display: inline-flex; align-items: center; min-height: 44px; text-decoration: none;
-  }
   .platform-shell.theme-premium .setter-page .setter-metrics { padding: 10px; }
   .platform-shell.theme-premium .setter-page .setter-metrics[data-mobile-expanded="false"] { padding: 0; }
   .platform-shell .setter-page .setter-metrics-toggle {
@@ -112,81 +89,14 @@
   .setter-metrics-toggle span { font-size: 19px; line-height: 1; }
   .setter-metrics[data-mobile-expanded="false"] .setter-metrics-body,
   .setter-metrics-body .setter-tools h2 { display: none; }
-  .setter-page .setter-column > p { min-width: 0; }
   .setter-metrics .setter-tools > label { display: flex; align-items: center; min-width: 0; gap: 4px; }
   .setter-metrics select { min-height: 44px; font-size: 16px; min-width: 0; }
   .setter-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
   .setter-metric-grid article { padding: 8px; overflow-wrap: anywhere; }
   .setter-metric-grid article span { font-size: 12px; line-height: 1.25; }
   .setter-metric-grid strong { margin-top: 3px; font-size: 21px; line-height: 1.2; }
-  .setter-filters { margin-block: 12px 8px; gap: 6px; }
-  .setter-filters > label { font-size: 12px; font-weight: 650; }
-  .setter-filters input { width: 100%; min-height: 44px; font-size: 16px; padding-inline: 10px; border: 1px solid var(--ep-border); border-radius: 8px; background: var(--ep-surface); }
-  .platform-shell .setter-page .setter-filters .segmented,
-  .setter-mobile-stages { display: grid; width: 100%; }
-  .platform-shell .setter-page .setter-filters .segmented { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .setter-page .setter-filters .segmented button { padding: 4px; line-height: 1.15; }
-  .setter-mobile-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
-  .platform-shell .setter-page .setter-mobile-stages .btn {
-    display: flex; align-items: center; justify-content: space-between; text-align: left; white-space: normal; gap: 6px; padding: 6px 8px;
-  }
-  .setter-page .setter-mobile-stages .btn[aria-pressed="true"] {
-    color: var(--ep-brand, #5b102a); background: var(--ep-brand-soft, #f5e9ec); border-color: currentColor;
-  }
-  .setter-mobile-stages b { border-radius: 6px; background: var(--ep-surface-muted, #f3eeeb); min-width: 20px; text-align: center; font-variant-numeric: tabular-nums; }
-  .setter-board { grid-template-columns: minmax(0, 1fr); overflow: visible; }
-  .setter-column { overflow: visible; padding: 10px; }
-  .setter-column[data-mobile-active="false"] { display: none; }
-  .setter-column h3 { display: none; }
-  .setter-card { align-items: center; }
-  .setter-card-main { min-height: 44px; }
-
   .setter-instructions > header, .setter-instruction-text { padding-inline: 14px; }
 }
-
-@media (max-width: 760px), (pointer: coarse) and (max-height: 520px) {
-  .theme-premium.platform-shell .overlay.setter-dialog-overlay { padding: 0; align-items: flex-start; }
-  .theme-premium.platform-shell .modal.setter-dialog:not(.lead-drawer) {
-    display: flex; flex-direction: column; width: 100%; height: 100dvh; max-width: none; max-height: none;
-    overflow: hidden; border: 0; border-radius: 0;
-  }
-  .theme-premium.platform-shell .modal.setter-dialog:not(.lead-drawer) > header {
-    flex: 0 0 auto; position: static; align-items: center; justify-content: space-between; min-height: auto; gap: 8px;
-    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
-  }
-  .setter-dialog header > div:first-child { min-width: 0; }
-  .setter-dialog header h2 { font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
-  .setter-dialog header .setter-tools { flex: 0 0 auto; gap: 5px; }
-  .theme-premium.platform-shell .modal.setter-dialog:not(.lead-drawer) > .content {
-    flex: 1; align-content: start; min-height: 0; overflow: auto; overscroll-behavior: contain; gap: 10px;
-    padding: 12px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
-  }
-  .theme-premium.platform-shell .modal.setter-dialog:not(.lead-drawer) > .setter-dialog-footer {
-    flex: 0 0 auto; padding: 10px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  }
-  .setter-dialog-footer .btn { width: 100%; justify-content: center; }
-  .theme-premium.platform-shell .setter-page .setter-dialog .btn { min-height: 44px; white-space: normal; }
-  .theme-premium.platform-shell .setter-page .setter-contact-tools .btn { display: inline-flex; align-items: center; text-decoration: none; }
-  .setter-contact-tools, .setter-lead-dialog .content > p { overflow-wrap: anywhere; }
-  .setter-outcome-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .theme-premium.platform-shell .setter-outcome-tools .btn { min-width: 0; padding-inline: 5px; font-size: 12px; line-height: 1.2; }
-  .setter-callback-option { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-  .setter-callback-option input { width: 18px; height: 18px; accent-color: var(--ep-brand); }
-  .setter-schedule { scroll-margin-block-start: 12px; }
-  .setter-schedule .lead-date-panel { max-width: none; scroll-margin-block: 8px; }
-  .setter-schedule .lead-date-panel button { min-height: 44px; }
-  .setter-schedule .lead-date-time-fields .field { margin-bottom: 6px; }
-  .setter-dialog label textarea, .setter-dialog label input:not([type=checkbox]), .setter-dialog label select {
-    min-height: 44px; min-width: 0; font-size: 16px; border: 1px solid var(--ep-border); border-radius: 8px; padding: 8px;
-    color: var(--ep-ink); background: var(--ep-surface);
-  }
-  .setter-notes > summary { padding-block: 6px; }
-}
-
-@media (max-width: 360px) {
-  .platform-shell .setter-page .setter-filters .segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 .setter-calendar-status {
   display: flex;
   align-items: baseline;
@@ -194,99 +104,32 @@
   gap: 6px 10px;
 }
 .setter-calendar-status > p { margin: 4px 0; }
-
-.setter-work-queue { display: grid; gap: 12px; max-width: 840px; }
-.setter-work-queue .setter-card:last-child { margin-bottom: 0; }
-.setter-work-queue .setter-column h3 { display: flex; }
 .setter-work-feedback { margin: 0 0 8px; color: var(--ep-success, #237347); font-weight: 600; }
-.setter-dialog .content > .setter-discovery-action { width: 100%; }
-.setter-dialog-footer > p { margin: 0; }
-@media (max-width: 760px) {
-  .platform-shell .setter-page .setter-filters[data-setter="true"] .segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.theme-premium.platform-shell .setter-page {
+  display:flex; flex:1 0 auto; flex-direction:column; gap:10px; min-height:0;
 }
-
-/* The setter board uses the same hierarchy as the sales board. */
-.setter-operator .setter-heading { margin-bottom: 8px; }
-.setter-pipeline-toolbar {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 8px; margin-bottom: 12px;
-  border-bottom: 1px solid var(--ep-border);
+.theme-premium.platform-shell .setter-page > .board-wrap.premium {
+  flex:1 0 400px; width:100%; min-width:0;
 }
-.setter-lead-total { color: var(--ep-muted); font-size: 12px; white-space: nowrap; }
-.setter-pipeline-toolbar input, .setter-pipeline-toolbar select {
-  min-height: 38px; min-width: 0; padding: 7px 10px;
-  border: 1px solid var(--ep-border); border-radius: 8px;
-  background: var(--ep-surface); color: var(--ep-ink); font: inherit;
-}
-.setter-pipeline-toolbar input { flex: 1 1 160px; max-width: 320px; }
-.setter-pipeline-toolbar label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.theme-premium.platform-shell .setter-operator .setter-board .setter-column {
-  --setter-stage: var(--ep-brand);
-  padding: 0; border-radius: 12px; background: var(--ep-surface-muted);
-}
-.setter-operator .setter-board .setter-column[data-stage="follow_up"] { --setter-stage: #ad6b23; }
-.setter-operator .setter-board .setter-column[data-stage="booked"] { --setter-stage: #26754e; }
-.setter-operator .setter-board .setter-column[data-stage="not_interested"] { --setter-stage: #867881; }
-.setter-operator .setter-board .setter-column h3 {
-  align-items: center; justify-content: flex-start;
-  padding: 12px; margin: 0; border-bottom: 1px solid var(--ep-border);
-}
-.setter-operator .setter-column h3 i { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--setter-stage); }
-.setter-operator .setter-board .setter-column h3 span {
-  margin-left: auto; padding: 2px 7px; border-radius: 99px; background: var(--ep-surface);
-}
-.setter-operator .setter-column-cards { padding: 8px; }
-.setter-operator .setter-column-cards > p { margin: 6px; font-size: 13px; }
-.setter-operator .setter-card { background: var(--ep-surface); }
-.setter-operator .setter-card:focus-within,
-.setter-operator .setter-card:hover { border-color: var(--ep-brand); }
-.setter-operator .setter-card-main strong { font-size: 14px; }
-.setter-operator .setter-card-main small { font-size: 12px; }
-@media (max-width: 760px) {
-  .setter-pipeline-toolbar input { order: 1; max-width: none; flex-basis: 100%; font-size: 16px; }
-  .setter-pipeline-toolbar label { margin-left: auto; }
-}
-
-.setter-card[data-draggable="true"],
-.setter-card[data-draggable="true"] .setter-card-main { cursor: grab; }
-.setter-card[data-dragging="true"] { opacity: .55; }
-.setter-drag-preview { width: max-content; max-width: 230px; background: var(--ep-surface); box-shadow: var(--ep-shadow-lg); }
-.theme-premium.platform-shell .setter-operator [data-drop-target="true"] {
-  outline: 2px solid var(--ep-brand); outline-offset: -2px;
-  background: var(--ep-brand-faint);
-}
-
-.setter-operator .setter-card { flex-direction: column; align-items: stretch; gap: 8px; }
-.setter-card-actions, .setter-booking-title, .setter-booking-title strong {
-  display: flex; align-items: center; gap: 7px;
-}
-.setter-card-actions { flex-wrap: wrap; }
-.theme-premium.platform-shell .setter-operator .setter-card-actions .btn,
-.theme-premium.platform-shell .setter-discovery-action {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 44px; flex: 1 1 auto; padding: 8px 10px; text-decoration: none;
-}
-.theme-premium.platform-shell .setter-operator .setter-card-actions .setter-card-book {
-  color: var(--ep-brand); border-color: var(--ep-brand-soft); background: var(--ep-brand-faint);
-}
-.theme-premium.platform-shell .setter-operator .setter-card-actions .setter-card-book:hover {
-  background: var(--ep-brand-soft);
-}
-.setter-booking-title { justify-content: space-between; font-size: 15px; color: var(--ep-brand); }
-.setter-quick-days { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 10px 0; }
-.setter-quick-days button {
-  font: inherit; font-size: 13px; font-weight: 650; color: var(--ep-brand);
-  border: 1px solid var(--ep-border); border-radius: 12px; background: var(--ep-surface-raised);
-  padding: 8px 2px; min-height: 48px; cursor: pointer;
-}
-.setter-quick-days small { display: block; font-size: 12px; font-weight: 500; margin-top: 3px; }
-.setter-quick-days button[aria-pressed=true] { color: white; background: var(--ep-brand); }
-.setter-booking-review { text-align: center; font-size: 14px; }
-.setter-lead-dialog .setter-schedule { min-width: 0; }
-.setter-lead-dialog .setter-calendar-status p { font-size: 14px; line-height: 1.4; }
-@media (max-width:760px) {
-  .theme-premium.platform-shell .modal.setter-lead-dialog:not(.lead-drawer) > header { flex-wrap: wrap; }
-  .setter-lead-dialog header .setter-tools { flex-wrap: wrap; max-width: 100%; }
-  .setter-lead-dialog .content { grid-template-columns: minmax(0,1fr); }
-  .setter-lead-dialog .lead-date-trigger { padding-inline: 8px; font-size: 14px; }
+.theme-premium.platform-shell .setter-page .board { scroll-snap-type:x proximity; }
+.setter-page .column { scroll-snap-align:start; }
+.setter-page .col-body { flex:1; }
+.setter-page .setter-heading { margin-bottom:0; }
+.setter-page .setter-list { overflow:auto; display:grid; gap:12px; padding-block:12px; grid-template-columns:repeat(auto-fill,minmax(min(275px,100%),1fr)); align-content:start; }
+.setter-page .board .setter-list-stage { display:none; }
+.setter-page .setter-card-book { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:10px; width:100%; }
+.setter-page .setter-callback-option { display:flex; align-items:center; gap:8px; min-height:44px; }
+.setter-page .setter-callback-option input[type=checkbox] { width:18px; height:18px; flex:none; accent-color:var(--ep-brand); }
+.setter-page .setter-data { overflow-wrap:anywhere; }
+.setter-page .setter-notes, .setter-page .content > .setter-tools { margin-top:12px; }
+.setter-page .setter-note-input textarea { width:100%; display:block; margin-top:5px; }
+.setter-page .setter-calendar-status { font-size:13px; }
+@media(max-width:760px) {
+  .theme-premium.platform-shell.setting-login > header { padding:8px 12px; }
+  .theme-premium.platform-shell.setting-login .setter-page { padding:4px 10px 10px; }
+  .theme-premium.platform-shell .setter-heading h1 { font-size:20px; }
+  .theme-premium.platform-shell .setter-heading { align-items:center; }
+  .theme-premium.platform-shell .setter-heading .btn { font-size:12px; padding:6px 10px; }
+  .theme-premium.platform-shell .setter-page .board { scroll-snap-type:x mandatory; }
+  .theme-premium.platform-shell .setter-page .setter-card-book { min-height:40px; }
 }

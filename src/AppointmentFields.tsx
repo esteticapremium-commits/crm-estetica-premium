@@ -34,3 +34,23 @@ export function AppointmentOutcomeChoices({ type, value, bookedLabel, disabled, 
     >{outcome === bookedOutcome ? bookedLabel : outcome === "no_show" && (type === "setting" || type === "discovery") ? "Disdetta" : beforeStart ? "No-show preannunciato" : type === "setting" && outcome === "no_answer" ? "Non risponde" : labels[outcome]}</button>)}
   </div>;
 }
+
+export function LeadBookingForm({ type, due, note, busy, canConfirm, onDue, onNote, onCancel, onConfirm,
+  children, status, noteLimit, revealPanel }: {
+  type: AppointmentType; due: string; note: string; busy: boolean; canConfirm: boolean;
+  onDue: (value: string) => void; onNote: (value: string) => void; onCancel: () => void; onConfirm: () => void;
+  children?: React.ReactNode; status?: React.ReactNode; noteLimit?: number; revealPanel?: boolean;
+}) {
+  return <div className="activity-box lead-appointment-draft" id="lead-booking-form">
+    <AppointmentTime type={type} value={due} disabled={busy} onChange={onDue} revealPanel={revealPanel} />
+    <details><summary>Opzioni</summary>
+      {children}
+      <label>Nota<textarea rows={2} maxLength={noteLimit} value={note} disabled={busy} onChange={event => onNote(event.target.value)} /></label>
+    </details>
+    {status}
+    <div className="lead-appointment-actions">
+      <button type="button" className="btn small" disabled={busy} onClick={onCancel}>Annulla</button>
+      <button type="button" className="btn small primary" disabled={busy || !canConfirm} onClick={onConfirm}>Conferma prenotazione</button>
+    </div>
+  </div>;
+}
