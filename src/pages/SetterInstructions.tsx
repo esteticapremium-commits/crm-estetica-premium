@@ -1,47 +1,24 @@
-import { useRef, useState } from "react";
-import { withTimeout } from "../async";
-import { supabase } from "../supabaseClient";
+import { useRef } from "react";
 
-export default function SetterInstructions({ clientId, small = false }: { clientId: string; small?: boolean }) {
+export default function SetterInstructions({ small = false }: { small?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const loading = useRef(false);
-  const [script, setScript] = useState("");
-  const [error, setError] = useState("");
-
-  async function load() {
-    if (loading.current || script) return;
-    loading.current = true;
-    setError("");
-    try {
-      const { data, error } = await withTimeout(supabase.rpc("get_setter_instructions", { p_client_id: clientId }));
-      if (error || typeof data !== "string" || !data.trim()) throw new Error("Istruzioni non disponibili.");
-      setScript(data);
-    } catch {
-      setError("Non è stato possibile caricare le istruzioni.");
-    } finally {
-      loading.current = false;
-    }
-  }
-
-  function open() {
-    dialog.current?.showModal();
-    if (script && dialog.current) dialog.current.scrollTop = 0;
-    void load();
-  }
-
   return <>
-    <button className={small ? "btn small" : "btn"} type="button" aria-haspopup="dialog" onClick={open}>Istruzioni</button>
-    <dialog ref={dialog} className="setter-instructions" aria-label="Istruzioni Setter">
+    <button className={small ? "btn small" : "btn"} type="button" aria-haspopup="dialog"
+      onClick={() => dialog.current?.showModal()}>Guida alla chiamata</button>
+    <dialog ref={dialog} className="setter-instructions" aria-label="Guida alla chiamata">
       <header>
-        <h2>Istruzioni Setter</h2>
+        <h2>Primo contatto · 2–5 minuti</h2>
         <button className="btn" type="button" onClick={() => dialog.current?.close()}>Chiudi</button>
       </header>
       <div className="setter-instruction-text">
-        {error ? <div role="alert"><p>{error}</p><button className="btn" type="button" onClick={() => void load()}>Riprova</button></div>
-          : script ? script.split("\n\n").map((paragraph, index) => paragraph.startsWith("**") && paragraph.endsWith("**")
-            ? <h3 key={index}>{paragraph.slice(2, -2)}</h3>
-            : <p key={index}>{paragraph}</p>)
-          : <p role="status">Caricamento istruzioni…</p>}
+        <h3>Apri la conversazione</h3>
+        <p>Presentati, cita il messaggio o la campagna da cui arriva il contatto e chiedi se ha cinque minuti. «Cosa ti ha incuriosito del messaggio?»</p>
+        <h3>Conosci il centro</h3>
+        <p>Chiedi come ha lavorato finora sul marketing, quante cabine e collaboratrici ha, quali trattamenti vuole valorizzare e quali clienti desidera acquisire. Annota le risposte nella scheda.</p>
+        <p>Spiega come lavoriamo sul valore e sulla specializzazione del centro. Lascia la valutazione economica a Ettore.</p>
+        <h3>Fissa una discovery con Ettore</h3>
+        <p>Proponi un giorno nelle prossime 24–72 ore, poi una fascia e infine un orario libero. Se vuole partire a gennaio, chiedi se le sarebbe utile pianificare già adesso.</p>
+        <p>Conferma giorno e ora, salva la prenotazione e invia il video preparatorio su WhatsApp. Se deve riparlarne, concorda un richiamo e salvalo con data e ora.</p>
       </div>
     </dialog>
   </>;

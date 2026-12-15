@@ -106,7 +106,7 @@ export default function SetterRegistration({ token, activation }: { token: strin
   return <main className="login-wrap setter-register-page">
     <form className="login-box setter-register-box" onSubmit={submit}>
       <div className="login-monogram" aria-hidden="true">EP</div>
-      <h1>{choosingPassword ? "Scegli la tua password" : "Registrazione Setter"}</h1>
+      <h1>{choosingPassword ? "Scegli la tua password" : "Pipeline Setting"}</h1>
       {state === "activated" && <p role="status">Accesso attivato. Entra con l’email della richiesta e la password che hai scelto.</p>}
       {state === "pending" && <div role="status"><b>In attesa di approvazione</b><p>Lasciala aperta o riapri lo stesso link da questo browser: appena il titolare approva, qui potrai scegliere la password.</p></div>}
       {state === "rejected" && <p role="status">La richiesta non è stata approvata.</p>}
@@ -116,7 +116,7 @@ export default function SetterRegistration({ token, activation }: { token: strin
       {!activation && deviceToken && ["pending","expired","missing"].includes(state) && (state !== "missing" || checkError) &&
         <button className="btn" type="button" disabled={checking || busy} onClick={() => void check(deviceToken)}>Aggiorna stato</button>}
       {showForm && <>
-          <p>{choosingPassword ? "Scegli una password personale per la tua postazione Setter."
+          <p>{choosingPassword ? "Scegli una password personale per la tua postazione di chiamata."
             : "Invia la richiesta e torna su questo link dallo stesso browser per scegliere la password dopo l’approvazione."}</p>
           {error && <div className="notice err" role="alert">{error}</div>}
           {choosingPassword ? <>

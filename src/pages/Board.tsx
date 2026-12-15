@@ -1,3 +1,5 @@
+import { SettingContext, PickLead, SelectGroup, SettingTools, useSelection, useSettingSelection } from "./SettingSelection";
+import { settingStages } from "../settingSelection";
 import { normalizedLeadSource } from "../salesKpi";
 import { nextSteps, matchesWork, type WorkFilter } from "../leadWork";
 import { leadCallEventTypes, leadCallProgress, type LeadCallActivity, type LeadCallProgress, type LeadGoogleCall } from "../leadCallProgress";
@@ -78,6 +80,7 @@ export const STAGE_PROBABILITY: Record<string, number> = {
 };
 
 export default function Board({
+  setting,
   client,
   pipeline,
   canEdit,
@@ -90,6 +93,7 @@ export default function Board({
   admin = false,
   headerTools,
 }: {
+  setting?: Parameters<typeof useSettingSelection>[0];
   client: Client;
   pipeline: Pipeline;
   canEdit: boolean;
@@ -261,8 +265,17 @@ export default function Board({
   const cardProgress = useMemo(() => leadCallProgress(callHistory.activities, callHistory.google, pendingTasks), [callHistory, pendingTasks]);
   const latestActivity = useMemo(() => latestActivityByLead(activityStamps, completedTaskStamps), [activityStamps, completedTaskStamps]);
 
+  // Nome della fase per ogni lead (per i badge sulle card)
+  const leadStageNames = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const s of stages) m[s.id] = s.name;
+    return m;
+  }, [stages]);
+
+  const selection = useSettingSelection(setting, leads, leadStageNames, pendingTasks);
+  const scope = selection.active ? selection.available : leads;
   const matchesSearch = useMemo(() => leadSearchMatcher(search), [search]);
-  const visibleLeads = useMemo(() => leads.filter(l => {
+  const visibleLeads = useMemo(() => scope.filter(l => {
     const stage = stages.find(s => s.id === l.stage_id)?.name || "";
     const today = romeToday();
     const end = new Date(`${today}T12:00:00Z`); end.setUTCDate(end.getUTCDate() + (7 - end.getUTCDay()) % 7);
@@ -273,9 +286,9 @@ export default function Board({
     return matchesPreset && matchesWork(l, pendingTasks, workFilter, romeToday(), ["CLOSED", "LOST"].includes(stage))
       && (!sourceFilter || l.source === sourceFilter) && (!ownerFilter || l.assigned_to === ownerFilter)
       && matchesSearch(l);
-  }).sort((a,b) => stages.findIndex(s => s.id === a.stage_id) - stages.findIndex(s => s.id === b.stage_id) || a.position-b.position || b.created_at.localeCompare(a.created_at)), [leads, stages, pendingTasks, pendingContracts, presetView, workFilter, sourceFilter, ownerFilter, matchesSearch]);
+  }).sort((a,b) => stages.findIndex(s => s.id === a.stage_id) - stages.findIndex(s => s.id === b.stage_id) || a.position-b.position || b.created_at.localeCompare(a.created_at)), [scope, stages, pendingTasks, pendingContracts, presetView, workFilter, sourceFilter, ownerFilter, matchesSearch]);
   const workableLeads = visibleLeads.filter(l => !["CLOSED", "LOST"].includes(stages.find(s => s.id === l.stage_id)?.name || ""));
-  function openLead(lead: Lead) { setQueue(visibleLeads.map(l => l.id)); setEditing(lead); }
+  function openLead(lead: Lead) { if (selection.active) { selection.toggle([lead]); return; } setQueue(visibleLeads.map(l => l.id)); setEditing(lead); }
   function navigateLead(direction: number) {
     const index = queue.indexOf(editing?.id || "");
     const next = leads.find(l => l.id === queue[index + direction]);
@@ -292,17 +305,10 @@ export default function Board({
     }
   }, [focusLeadId, leads, onFocusConsumed]);
 
-  // Nome della fase per ogni lead (per i badge sulle card)
-  const leadStageNames = useMemo(() => {
-    const m: Record<string, string> = {};
-    for (const s of stages) m[s.id] = s.name;
-    return m;
-  }, [stages]);
-
   const today = romeToday();
-  const workCounts = useMemo(() => WORK_FILTERS.map(([id]) => leads.filter(l =>
+  const workCounts = useMemo(() => WORK_FILTERS.map(([id]) => scope.filter(l =>
     matchesWork(l, pendingTasks, id, today, ["CLOSED", "LOST"].includes(leadStageNames[l.stage_id]))
-  ).length), [leads, pendingTasks, today, leadStageNames]);
+  ).length), [scope, pendingTasks, today, leadStageNames]);
 
   const leadsByStage = useMemo(() => {
     const map: Record<string, Lead[]> = {};
@@ -387,6 +393,7 @@ export default function Board({
   const activeFilters = Number(workFilter !== "all") + Number(presetView !== "all")
     + Number(Boolean(search)) + Number(Boolean(sourceFilter)) + Number(Boolean(ownerFilter));
   return (
+    <SettingContext.Provider value={selection.active ? selection : null}>
     <LeadCallContext.Provider value={cardProgress}>
       {callHistoryWarning && <div className="notice" role="status">{callHistoryWarning}</div>}
       <DndContext
@@ -395,13 +402,17 @@ export default function Board({
         onDragEnd={onDragEnd}
       >
         <div className={"board-wrap" + (isPremium ? " premium" : "")}>
+          <SettingTools selection={selection} visible={visibleLeads}/>
           <div className="pipeline-view-toolbar pipeline-unified-toolbar" aria-label="Strumenti pipeline">
-            <span className="board-lead-total" role="status">{totalLeads.toLocaleString("it-IT")} lead totali</span>
-            {headerTools}
+            <span className="board-lead-total" role="status">{selection.active ? visibleLeads.length + " lead visibili" : totalLeads.toLocaleString("it-IT") + " lead totali"}</span>
+            {selection.active ? <div className="section-global-tools"><div className="search-wrap"><div className="search"><span>⌕</span>
+              <input aria-label="Filtra lead Setting" placeholder="Filtra per nome, telefono o email…" value={search} onChange={e=>setSearch(e.target.value)}/>
+            </div></div></div> : headerTools}
+            {setting && !selection.active && <button type="button" className="btn" onClick={selection.start}>Seleziona per Setting</button>}
             <button className="btn pipeline-view-toggle" type="button" aria-haspopup="dialog" onClick={() => viewDialog.current?.showModal()}>
               Viste e filtri{activeFilters > 0 && <span className="pipeline-filter-count" aria-label={`${activeFilters} filtri attivi`}>{activeFilters}</span>}
             </button>
-            {canEdit && <button className="btn primary" type="button" onClick={() => setCreatingInStage(settingStage)}>+ Nuovo lead</button>}
+            {canEdit && !selection.active && <button className="btn primary" type="button" onClick={() => setCreatingInStage(settingStage)}>+ Nuovo lead</button>}
           </div>
           <dialog ref={viewDialog} className="pipeline-view-dialog" aria-labelledby="pipeline-view-title">
             <header>
@@ -443,27 +454,33 @@ export default function Board({
             </div>
             <footer>
               {activeFilters > 0 && <button className="btn" type="button" onClick={resetFilters}>Azzera filtri</button>}
-              <button className="btn" type="button" disabled={!workableLeads.length} onClick={() => { viewDialog.current?.close(); setQueue(workableLeads.map(l => l.id)); setEditing(workableLeads[0]); }}>
+              <button hidden={selection.active} className="btn" type="button" disabled={!workableLeads.length} onClick={() => { viewDialog.current?.close(); setQueue(workableLeads.map(l => l.id)); setEditing(workableLeads[0]); }}>
                 Lavora la lista · {workableLeads.length}
               </button>
               <button className="btn primary" type="button" onClick={() => viewDialog.current?.close()}>Mostra lead · {visibleLeads.length}</button>
             </footer>
           </dialog>
           {presetView === "contracts" && contractsWarning && <div className="notice err">{contractsWarning}</div>}
-          {!visibleLeads.length && <div className="pipeline-empty">Nessun lead corrisponde ai filtri. <button className="btn" onClick={resetFilters}>Mostra tutti</button></div>}
-          {layout === "table" ? <div className="pipeline-table-wrap"><table className="pipeline-table"><thead><tr><th>Lead</th><th>Fase</th><th>Provenienza</th><th>Assegnato a</th><th>Prossimo passo</th><th>Valore</th></tr></thead><tbody>{visibleLeads.map(l => { const step = steps.get(l.id); return <tr key={l.id}><td><button onClick={() => openLead(l)}>{l.name || "Senza nome"}</button>{l.phone && <a href={`tel:${l.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama</a>}</td><td>{leadStageNames[l.stage_id]}</td><td>{l.source || "—"}</td><td>{l.assigned_to || "—"}</td><td>{step ? new Date(step.due_at).toLocaleString("it-IT", {timeZone:"Europe/Rome",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}) : l.next_action_date || "Non previsto"}</td><td>{Number(l.value || 0).toLocaleString("it-IT", {style:"currency",currency:"EUR"})}</td></tr>; })}</tbody></table></div> : <div className="board">
-            {stages.map((s) => (
+          {selection.active && !scope.length && selection.roster && !selection.busy && <div className="setting-empty">
+            <strong>{selection.mode === "draft" ? "Prepara la prima lista di chiamate" : selection.mode === "assigned" ? "Nessun incarico attivo" : "Nessun altro lead disponibile"}</strong>
+            <span>{selection.mode === "draft" ? "Scegli i centri dalla tua pipeline, poi decidi quando assegnarli." : selection.mode === "assigned" ? "Gli incarichi confermati compariranno qui." : "Sono disponibili i lead con telefono nelle fasi di primo contatto e richiamo."}</span>
+            {selection.mode === "draft" && <button type="button" className="btn primary" onClick={()=>selection.change("pick")}>Scegli lead dalla pipeline</button>}
+          </div>}
+          {!visibleLeads.length && (!selection.active || scope.length>0) && <div className="pipeline-empty">Nessun lead corrisponde ai filtri. <button className="btn" onClick={resetFilters}>Mostra tutti</button></div>}
+          {(!selection.active || scope.length>0) && (layout === "table" ? <div className="pipeline-table-wrap"><table className="pipeline-table"><thead><tr><th>Lead</th><th>Fase</th><th>Provenienza</th><th>Assegnato a</th><th>Prossimo passo</th><th>Valore</th></tr></thead><tbody>{visibleLeads.map(l => { const step = steps.get(l.id); return <tr key={l.id}><td><PickLead lead={l}/><button onClick={() => openLead(l)}>{l.name || "Senza nome"}</button>{l.phone && <a href={`tel:${l.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama</a>}</td><td>{leadStageNames[l.stage_id]}</td><td>{l.source || "—"}</td><td>{l.assigned_to || "—"}</td><td>{step ? new Date(step.due_at).toLocaleString("it-IT", {timeZone:"Europe/Rome",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}) : l.next_action_date || "Non previsto"}</td><td>{Number(l.value || 0).toLocaleString("it-IT", {style:"currency",currency:"EUR"})}</td></tr>; })}</tbody></table></div> : <div className="board">
+            {stages.filter(s=>!selection.active || settingStages.includes(s.name.trim().toUpperCase()) ||
+              visibleLeads.some(l=>l.stage_id===s.id)).map((s) => (
               <Column
                 key={s.id}
                 stage={s}
                 leads={(leadsByStage[s.id] ?? []).filter(l => visibleLeads.some(v => v.id === l.id))}
                 onOpen={openLead}
-                onAdd={canEdit && s.id === settingStage.id ? () => setCreatingInStage(settingStage) : undefined}
+                onAdd={canEdit && !selection.active && s.id === settingStage.id ? () => setCreatingInStage(settingStage) : undefined}
                 leadStageNames={leadStageNames}
                 latestActivity={latestActivity}
               />
             ))}
-          </div>}
+          </div>)}
         </div>
         <DragOverlay>
           {activeLead ? (
@@ -511,6 +528,7 @@ export default function Board({
         />
       )}
     </LeadCallContext.Provider>
+    </SettingContext.Provider>
   );
 }
 
@@ -541,6 +559,7 @@ function Column({
         {stage.name}
         <span className="col-count">{leads.length}</span>
       </div>
+      <SelectGroup leads={leads} title={"colonna " + stage.name} />
       <div className="col-body" ref={setNodeRef}>
         {leads.map((l) => (
           <DraggableCard
@@ -573,17 +592,19 @@ function DraggableCard({
   stageName: string;
   latestActivity: Map<string, string>;
 }) {
+  const selection = useSelection();
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: lead.id,
+    id: lead.id, disabled: !!selection,
   });
   return (
     <div
       ref={setNodeRef}
       className={"card" + (isDragging ? " dragging" : "")}
       {...listeners}
-      {...attributes}
+      {...(selection ? {} : attributes)}
       onClick={onOpen}
     >
+      <PickLead lead={lead} />
       <LeadCardInner lead={lead} stageName={stageName} latestActivity={latestActivity} />
     </div>
   );

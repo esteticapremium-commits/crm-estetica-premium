@@ -1,0 +1,36 @@
+.theme-premium .setting-manager { flex: none; padding: 14px 16px; margin-bottom: 10px; background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: 17px; }
+.setting-head, .setting-actions, .setting-tabs, .setting-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.setting-head { justify-content: space-between; margin-bottom: 14px; }
+.theme-premium .setting-head h1 { margin: 0; font-size: 23px; letter-spacing: -.035em; }
+.theme-premium .setting-manager p { margin: 6px 0 0; color: var(--ep-muted); font-size: 13px; }
+.setting-tabs { border-radius: 12px; background: var(--ep-surface-muted); padding: 3px; gap: 3px; }
+.setting-tabs button, .setting-select-group { border: none; background: transparent; padding: 8px 11px; color: var(--ep-brand); cursor:pointer; font:inherit; font-size:12px; font-weight:650; border-radius:10px; }
+.setting-tabs button[aria-pressed="true"], .setting-select-group[aria-pressed="true"] { background:var(--ep-brand); color:white; }
+.setting-count { font-size:13px; color:var(--ep-muted); margin-right:auto; }
+.setting-actions .btn { min-height:34px; }
+.theme-premium.platform-shell .column > .setting-select-group { margin: 0 10px 8px; }
+.setting-select-group:not([aria-pressed="true"]) { background:var(--ep-brand-soft); }
+.theme-premium.platform-shell .setting-pick { font-size:12px; font-weight:650; color:var(--ep-brand); cursor:pointer; margin:0 0 7px; }
+.theme-premium.platform-shell .setting-pick input { flex:none; width:17px; height:17px; margin:0; accent-color:var(--ep-brand); }
+.theme-premium.platform-shell .card:has(.setting-pick) { cursor:pointer; }
+.theme-premium.platform-shell .card:has(.setting-pick input:checked) { background:var(--ep-brand-faint,#fff7fa); box-shadow:inset 0 0 0 2px var(--ep-brand); }
+.setting-dialog { color:var(--ep-ink); background:var(--ep-surface); border:1px solid var(--ep-border); width:min(94vw,540px); max-height:87dvh; overflow:auto; border-radius:18px; margin:auto; padding:20px; }
+.setting-dialog::backdrop { background:#27152166; }
+.setting-dialog ul { max-height:32dvh; overflow:auto; padding-left:20px; }
+.setting-dialog li { font-size:14px; margin-bottom:5px; }
+.setting-dialog select { width:100%; margin-top:8px; }
+.setting-dialog article { padding:12px; border:1px solid var(--ep-border); border-radius:10px; }
+.setting-empty { display:grid; justify-items:center; gap:10px; text-align:center; padding:36px 14px; color:var(--ep-muted); }
+.setting-empty strong { color:var(--ep-ink); font-size:18px; }
+.theme-premium.platform-shell.setting-login { display:flex; flex-direction:column; overflow:auto; height:100dvh; width:100%; }
+.setting-login > header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; }
+.setting-login .setter-page { width:100%; margin:auto; max-width:1550px; padding:16px; }
+@media(max-width:760px) {
+  .theme-premium .setting-manager { padding:10px; }
+  .theme-premium .setting-head h1 { font-size:19px; }
+  .setting-head { margin-bottom:9px; }
+  .setting-tabs { flex:1 0 100%; }
+  .setting-tabs button { flex:1; padding-inline:4px; }
+  .setting-actions { gap:5px; }
+  .theme-premium.platform-shell .setting-actions .btn { font-size:12px; padding:6px 10px; }
+}

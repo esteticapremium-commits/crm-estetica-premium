@@ -1,5 +1,5 @@
 import { HiddenPipeline, excludeArchived } from "./pipelineVisibility";
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, useCallback, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { useAuth } from "./useAuth";
 import { useTeamPresence } from "./useTeamPresence";
@@ -17,6 +17,8 @@ const Campaigns = lazyPage(() => import("./pages/Campaigns"));
 const Automazioni = lazyPage(() => import("./pages/Automazioni"));
 const Login = lazyPage(() => import("./pages/Login"));
 const LeadModal = lazyPage(() => import("./pages/LeadModal"));
+const Setter = lazyPage(() => import("./pages/Setter"));
+const SetterRegistration = lazyPage(() => import("./pages/SetterRegistration"));
 const Board = lazyPage(() => import("./pages/Board"));
 const Admin = lazyPage(() => import("./pages/Admin"));
 const Vendite = lazyPage(() => import("./pages/Vendite"));
@@ -34,9 +36,9 @@ const TeamActivity = lazyPage(() => import("./pages/TeamActivity"));
 
 const DailySalesReport = lazyPage(() => import("./pages/DailySalesReport"));
 
-type Tab = "whatsapp" | "databaseLeads" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
+type Tab = "setting" | "whatsapp" | "databaseLeads" | "risveglio" | "board" | "sales" | "kpi" | "tasks" | "calendar" | "admin" | "control" | "editorial" | "contracts" | "personal" | "team" | "teamContracts" | "dailyReport";
 const sharedTabs: Tab[] = ["risveglio","board", "sales", "kpi", "tasks", "calendar", "control", "contracts"];
-const adminTabs: Tab[] = ["databaseLeads", "dailyReport", "admin", "editorial", "personal", "team", "teamContracts"];
+const adminTabs: Tab[] = ["setting", "databaseLeads", "dailyReport", "admin", "editorial", "personal", "team", "teamContracts"];
 function readNavigation(key: string) {
   try { return window.sessionStorage.getItem(key); } catch { return null; }
 }
@@ -97,6 +99,7 @@ export default function App() {
   const [recoveryFlow] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery");
   const [tab, setTab] = useState<Tab>("control");
+  const openSetting = useCallback(() => setTab("setting"), []);
   const canManageCampaigns = auth.profile?.role === "admin" && auth.userId === "cc9de596-9011-4d70-b3f5-4c5e49f6cec3";
   const [campaignsMounted, setCampaignsMounted] = useState(false);
   // Mantieni bozze e invii in corso passando alla pipeline nella stessa sessione.
@@ -298,6 +301,11 @@ export default function App() {
     return <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento documento…</div>}><FirmaPage token={firmaMatch[1]} /></Suspense></ModuleBoundary>;
   }
 
+  const registration = window.location.hash.match(/^#\/setting-(registrazione|attiva)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
+  if (registration) return <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento…</div>}>
+    <SetterRegistration token={registration[2]} activation={registration[1] === "attiva"} />
+  </Suspense></ModuleBoundary>;
+
   if (/^#\/setter-(registrazione|attiva)\//i.test(window.location.hash)) {
     return <div className="center-msg">Questo link di registrazione non è più attivo.</div>;
   }
@@ -332,20 +340,24 @@ export default function App() {
     );
   }
 
-  // Le sessioni residue del ruolo dismesso non devono aprire le pagine di vendita.
+  // The restricted operator never mounts the sales workspace or its global search.
   if (isSetter) {
-    return <div className="center-msg">
-      <p>Questa area non è più disponibile.</p>
-      <button className="btn" onClick={() => supabase.auth.signOut()}>Esci</button>
-    </div>;
+    return <main className="app theme-premium platform-shell setting-login">
+      <header><b>{meName}</b><button className="btn" onClick={()=>supabase.auth.signOut()}>Esci</button></header>
+      <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento…</div>}>
+        {auth.profile.client_id ? <Setter key={auth.profile.id} clientId={auth.profile.client_id} admin={false} />
+          : <p>Azienda non disponibile.</p>}
+      </Suspense></ModuleBoundary>
+    </main>;
   }
 
   const currentClient = clients.find((c) => c.id === clientId) ?? null;
   const currentPipeline = pipelines.find((p) => p.id === pipelineId) ?? null;
+  const manageSetting = isAdmin && hideCauzione && currentClient?.name === "Estetica Premium";
   const boardPipeline = currentPipeline ?? pipelines[0] ?? null;
   const headerTools = !["editorial", "contracts", "personal", "team", "databaseLeads"].includes(tab) ? (
     <div className="section-global-tools">
-      {pipelines.length > 1 && ["board", "sales", "tasks"].includes(tab) && (
+      {pipelines.length > 1 && ["board", "setting", "sales", "tasks"].includes(tab) && (
         <select className="select" value={(tab === "board" ? boardPipeline?.id : pipelineId) ?? ""} onChange={(e) => setPipelineId(e.target.value)} title="Scegli la pipeline">
           {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
@@ -367,6 +379,7 @@ export default function App() {
           <button title="Panoramica" className={tab === "control" ? "active" : ""} onClick={() => setTab("control")}><NavIcon name="home" /> Panoramica</button>
           <span className="nav-label">CRM</span>
           <button title="Pipeline" className={tab === "board" ? "active" : ""} onClick={() => setTab("board")}><NavIcon name="pipeline" /> Pipeline</button>
+          {manageSetting && <button title="Pipeline Setting" className={tab === "setting" ? "active" : ""} onClick={openSetting}><NavIcon name="tasks" /> Pipeline Setting</button>}
           {isAdmin && <button title="Database Leads" className={tab === "databaseLeads" ? "active" : ""} onClick={() => setTab("databaseLeads")}><NavIcon name="company" /> Database Leads</button>}
           <button title="Calendario" className={tab === "calendar" ? "active" : ""} onClick={() => setTab("calendar")}><NavIcon name="calendar" /> Calendario</button>
           <button title="Vendite" className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}><NavIcon name="sales" /> Vendite</button>
@@ -389,9 +402,11 @@ export default function App() {
       {canManageCampaigns && (tab === "whatsapp" || campaignsMounted) &&
         <Campaigns visible={tab === "whatsapp"} />}
       {tab === "databaseLeads" && isAdmin && currentClient && <DatabaseLeads key={currentClient.id} clientId={currentClient.id} />}
-      {tab === "board" &&
+      {(tab === "board" || (tab === "setting" && manageSetting)) &&
         (currentClient && boardPipeline ? (
           <Board
+            key={[tab,auth.userId,boardPipeline.id].join(":")}
+            setting={manageSetting ? {clientId:currentClient.id,pipelineId:boardPipeline.id,adminId:auth.userId,dedicated:tab==="setting",open:openSetting} : undefined}
             client={currentClient}
             pipeline={boardPipeline}
             canEdit={true}
@@ -402,7 +417,7 @@ export default function App() {
             canDelete={isAdmin}
             canReassign={isAdmin}
             admin={isAdmin}
-            headerTools={headerTools}
+            headerTools={tab === "setting" ? null : headerTools}
           />
         ) : (
           <div className="center-msg">Nessuna pipeline disponibile.</div>

@@ -14,6 +14,7 @@ import SetterInstructions from "./SetterInstructions";
 import SetterLeadNotes from "./SetterLeadNotes";
 import SetterTeamOverview from "./SetterTeamOverview";
 import "./Setter.css";
+import "./SettingSelection.css";
 
 const outcomes = {
   answered: "Ha risposto",
@@ -65,7 +66,7 @@ async function setterCalendarRequest(body: Record<string, unknown>) {
 }
 
 async function readSetterWorkspace(clientId: string, from: string, to: string, setterId: string | null = null) {
-  const { data, error } = await withTimeout(supabase.rpc("get_complete_setter_workspace", {
+  const { data, error } = await withTimeout(supabase.rpc("setting_operator_workspace", {
     p_client_id: clientId, p_setter_id: setterId, p_from: from, p_to: to,
   }));
   if (error) throw error;
@@ -283,9 +284,9 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
 
   return <div className={`page setter-page${admin ? "" : " setter-operator"}`}>
     <header className="setter-heading">
-      <div><h1>{admin ? "Setter" : "Pipeline setter"}</h1>{admin && <p>Controlla le code del team e i prossimi appuntamenti.</p>}</div>
+      <div><h1>{admin ? "Setter" : "Pipeline Setting"}</h1>{admin && <p>Controlla le code del team e i prossimi appuntamenti.</p>}</div>
       <div className="setter-tools">
-        <SetterInstructions clientId={clientId} />
+        <SetterInstructions />
         {admin && <button className="btn primary" onClick={() => setAssignOpen(true)}>Assegna lead</button>}
         {admin && <button className="btn" onClick={() => void load()} disabled={loading}>Aggiorna</button>}
       </div>
@@ -374,7 +375,7 @@ function SetterCard({ lead, admin, now, draggable, onOpen }: {
       {...(draggable ? attributes : undefined)} onClick={onOpen}>
       <strong>{lead.name || "Lead senza nome"}</strong>
       {!admin && lead.phone && <small>{lead.phone}</small>}
-      {admin && lead.source && <small>{lead.source}</small>}
+      {lead.source && <small>{lead.source}</small>}
       {admin && <small>In carico a {lead.state === "booked" ? lead.seller_name : lead.setter_name}</small>}
       {lead.discovery_at && <small>Discovery · {romeStamp(lead.discovery_at)}</small>}
       {lead.callback_at && <small className={Date.parse(lead.callback_at) < now ? "setter-overdue" : ""}>Richiamo · {romeStamp(lead.callback_at)}</small>}
@@ -504,7 +505,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
 
   return <div className="overlay setter-dialog-overlay">
     <section className="modal setter-dialog setter-lead-dialog" role="dialog" aria-modal="true" aria-label="Scheda setter">
-      <header><div><h2>{lead.name || "Lead senza nome"}</h2><p>{lead.state === "booked" ? `In carico a ${lead.seller_name}` : `In carico a ${lead.setter_name} · Setter`}</p></div><div className="setter-tools"><SetterInstructions clientId={clientId} small /><button className="btn small" onClick={onClose} disabled={busy || savingNote || unsavedNote}>Chiudi</button></div></header>
+      <header><div><h2>{lead.name || "Lead senza nome"}</h2><p>{lead.state === "booked" ? `In carico a ${lead.seller_name}` : `In carico a ${lead.setter_name} · Setter`}</p></div><div className="setter-tools"><SetterInstructions small /><button className="btn small" onClick={onClose} disabled={busy || savingNote || unsavedNote}>Chiudi</button></div></header>
       <form className="content" id={formId} onSubmit={event => void submit(event)}>
         {feedback && <p className="setter-work-feedback" role="status">{feedback}</p>}
         {(lead.phone || lead.email) && <div className="setter-tools setter-contact-tools">

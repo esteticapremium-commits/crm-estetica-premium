@@ -29,7 +29,7 @@ export default function SetterRegistrationAdmin({ clientId }: { clientId: string
       const result = data as Portal;
       setPortal({ ...result, activation:null });
       if (action === "approve" && request) {
-        if (result.activation) setPrivateLink({ name:request.full_name, url:linkFor("setter-attiva",result.activation) });
+        if (result.activation) setPrivateLink({ name:request.full_name, url:linkFor("setting-attiva",result.activation) });
         else {
           setPrivateLink(undefined);
           setCopied("Richiesta approvata: la persona può scegliere la password dalla stessa pagina.");
@@ -50,22 +50,22 @@ export default function SetterRegistrationAdmin({ clientId }: { clientId: string
     catch { setCopied("Non copiato automaticamente. Seleziona il link e copialo a mano."); }
   }
 
-  const groupLink = portal?.link && linkFor("setter-registrazione",portal.link.id);
-  return <section className="panel" aria-label="Registrazione Setter" style={{ marginBlock: "18px" }}>
-    <h3>Registrazione Setter</h3>
-    <p className="muted">Condividi un solo link nel gruppo. Verifica nome ed email dichiarata e approva le persone che riconosci. La scelta della password si sblocca nella pagina in cui hanno inviato la richiesta.</p>
+  const groupLink = portal?.link && linkFor("setting-registrazione",portal.link.id);
+  return <section className="panel" aria-label="Accesso a Pipeline Setting" style={{ marginBlock: "18px" }}>
+    <h3>Accesso a Pipeline Setting</h3>
+    <p className="muted">Invia il link in privato. Verifica il nome e l’email prima di approvare la richiesta. L’operatore sceglierà la password e vedrà solo i lead che gli assegni.</p>
     {error && <p className="notice err" role="alert">{error}</p>}
     {groupLink && portal?.link && <div className="field">
-      <label htmlFor="setter-group-link">Link per il gruppo · scade il {deadline(portal.link.expires_at)}</label>
+      <label htmlFor="setter-group-link">Link di registrazione · scade il {deadline(portal.link.expires_at)}</label>
       <input id="setter-group-link" readOnly value={groupLink} onFocus={e => e.target.select()} />
     </div>}
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-      {groupLink && <button className="btn primary" type="button" onClick={() => void copy(groupLink,"Link per il gruppo copiato.")}>Copia link per il gruppo</button>}
-      {!groupLink && <button className="btn primary" type="button" disabled={working || !portal} onClick={() => void run("new_link")}>Genera link per il gruppo</button>}
+      {groupLink && <button className="btn primary" type="button" onClick={() => void copy(groupLink,"Link di registrazione copiato.")}>Copia link di registrazione</button>}
+      {!groupLink && <button className="btn primary" type="button" disabled={working || !portal} onClick={() => void run("new_link")}>Genera link di registrazione</button>}
       {groupLink && <button className="btn" type="button" disabled={working} onClick={() => void run("revoke_link")}>Disattiva link</button>}
       <button className="btn" type="button" disabled={working} onClick={() => void run("read")}>Aggiorna richieste</button>
     </div>
-    <h4>Richieste Setter</h4>
+    <h4>Richieste di accesso</h4>
     {portal?.requests.length ? <div style={{display:"grid",gap:10}}>{portal.requests.map(request =>
       <article key={request.id}>
         <b>{request.full_name}</b><div style={{overflowWrap:"anywhere"}}>{request.email}</div>
@@ -77,7 +77,7 @@ export default function SetterRegistrationAdmin({ clientId }: { clientId: string
           <button className="btn" type="button" disabled={working} onClick={() => setDecision({action:"reject",request})}>Rifiuta</button>
         </div>
         {decision?.request.id === request.id && <div className="notice">
-          <p>{decision.action === "approve" ? `Confermi l’accesso Setter per ${request.full_name}? L’email dichiarata è ${request.email}.` : `Rifiutare la richiesta di ${request.full_name}?`}</p>
+          <p>{decision.action === "approve" ? `Confermi l’accesso a Pipeline Setting per ${request.full_name}? L’email dichiarata è ${request.email}.` : `Rifiutare la richiesta di ${request.full_name}?`}</p>
           <button className="btn primary" type="button" disabled={working} onClick={() => void run(decision.action,request)}>Conferma</button>{" "}
           <button className="btn" type="button" disabled={working} onClick={() => setDecision(undefined)}>Annulla</button>
         </div>}
