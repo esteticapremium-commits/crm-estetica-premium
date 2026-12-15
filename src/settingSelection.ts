@@ -55,3 +55,8 @@ export function updateDraft(raw: string | null, action: SettingAction, ids: stri
   else if (action !== "read") throw new Error("Assegnazione non disponibile in locale.");
   return [...draft];
 }
+
+// A manager may see only this pipeline's explicit assignments in the operator view.
+export function matchesOperatorAssignment(operatorId: string, row: {lead_id:string; setter_id:string}, entry?: SettingEntry) {
+  return !!operatorId && row.setter_id === operatorId && entry?.lead_id === row.lead_id && entry.setter_id === operatorId;
+}

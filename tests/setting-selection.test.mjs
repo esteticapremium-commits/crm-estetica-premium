@@ -49,3 +49,13 @@ test("La bozza locale conserva solo gli ID e non abilita assegnazioni",()=>{
   for(const operation of ["assign","withdraw"]) assert.throws(()=>api.updateDraft(saved,operation,["a"]));
   assert.throws(()=>api.updateDraft('[{"phone":"123"}]',"read",[]));
 });
+
+test("Il monitor del titolare mostra solo le assegnazioni della persona e della pipeline scelte", () => {
+  const a = {lead_id:"lead-1", setter_id:"asmaa"};
+  assert.equal(api.matchesOperatorAssignment("asmaa",a,a),true);
+  assert.equal(api.matchesOperatorAssignment("asmaa",a,undefined),false);
+  assert.equal(api.matchesOperatorAssignment("asmaa",a,{...a,setter_id:null}),false);
+  assert.equal(api.matchesOperatorAssignment("asmaa",a,{...a,lead_id:"lead-2"}),false);
+  assert.equal(api.matchesOperatorAssignment("asmaa",a,{...a,setter_id:"collega"}),false);
+  assert.equal(api.matchesOperatorAssignment("collega",a,a),false);
+});

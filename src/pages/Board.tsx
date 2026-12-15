@@ -5,7 +5,7 @@ import { nextSteps, matchesWork, type WorkFilter } from "../leadWork";
 import { leadCallEventTypes, leadCallProgress, type LeadCallActivity, type LeadCallProgress, type LeadGoogleCall } from "../leadCallProgress";
 import { googleSaleHistoryOutcomes } from "../googleSales";
 import { APPOINTMENT_SHORT_LABELS } from "../appointments";
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -25,6 +25,7 @@ import LeadModal from "./LeadModal";
 import { romeDay, romeToday } from "../dates";
 import { daysSinceLeadWork, latestActivityByLead } from "../leadRecency";
 
+const OperatorBoard = lazy(() => import("./Setter"));
 const LeadCallContext = createContext(new Map<string, LeadCallProgress>());
 const CALL_REFRESH_MS = 10_000;
 const cardAppointmentDate = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -61,7 +62,7 @@ async function readCallHistory(clientId: string): Promise<CallHistory> {
       .eq("client_id", clientId).not("lead_id", "is", null).in("appointment_type", ["discovery", "demo"])
       .in("outcome", [...googleSaleHistoryOutcomes, "pending", "excluded"]).order("id").range(offset, end)),
   ]);
-  return { activities, google };
+  return { activities: activities.filter(a => a.event_type !== "setting_call" || !a.details?.setter_id), google };
 }
 
 // Probabilità di chiusura per fase (impostazione da CRM vendita: il valore
@@ -162,7 +163,7 @@ export default function Board({
       const [{ data: st, error: stagesError }, { data: ld, count: leadCount, error: leadsError }, { data: activityData, error: activitiesError }, { data: taskData, error: tasksError }, { data: pendingData, error: pendingError }, contractsResult] = await withTimeout(Promise.all([
         supabase.from("stages").select("*").eq("pipeline_id", pipeline.id).order("position"),
         supabase.from("leads").select("*", { count: "exact" }).eq("pipeline_id", pipeline.id).order("position").order("created_at", { ascending: false }),
-        supabase.from("lead_activities").select("lead_id,created_at,occurred_at").eq("client_id", client.id).order("created_at", { ascending: false }).limit(5000),
+        supabase.from("lead_activities").select("lead_id,created_at,occurred_at").eq("client_id", client.id).or("event_type.is.null,event_type.neq.setting_call,details->>setter_id.is.null").order("created_at", { ascending: false }).limit(5000),
         supabase.from("sales_tasks").select("lead_id,completed_at").eq("client_id", client.id).not("completed_at", "is", null).order("completed_at", { ascending: false }).limit(5000),
         supabase.from("sales_tasks").select("*").eq("client_id", client.id).is("completed_at", null).order("due_at").limit(5000),
         supabase.from("contracts").select("lead_id,expires_at").eq("client_id", client.id).is("team_department", null).neq("status", "signed").is("revoked_at", null),
@@ -388,6 +389,15 @@ export default function Board({
       </div>
     );
 
+  if (setting?.dedicated && admin && selection.monitor && selection.roster) {
+    return <div className="board-wrap premium setting-supervisor">
+      <SettingTools selection={selection} visible={[]} />
+      <Suspense fallback={<p role="status">Caricamento pipeline…</p>}>
+        <OperatorBoard key={selection.monitor.id} clientId={client.id} admin={true}
+          monitorId={selection.monitor.id} entries={selection.roster.entries} />
+      </Suspense>
+    </div>;
+  }
   const isPremium = client.name.startsWith("Estetica");
   const settingStage = stages.find((stage) => stage.name === "SETTING") ?? stages[0];
   const activeFilters = Number(workFilter !== "all") + Number(presetView !== "all")

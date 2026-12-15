@@ -255,3 +255,38 @@
   outline: 2px solid var(--ep-brand); outline-offset: -2px;
   background: var(--ep-brand-faint);
 }
+
+.setter-operator .setter-card { flex-direction: column; align-items: stretch; gap: 8px; }
+.setter-card-actions, .setter-booking-title, .setter-booking-title strong {
+  display: flex; align-items: center; gap: 7px;
+}
+.setter-card-actions { flex-wrap: wrap; }
+.theme-premium.platform-shell .setter-operator .setter-card-actions .btn,
+.theme-premium.platform-shell .setter-discovery-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; flex: 1 1 auto; padding: 8px 10px; text-decoration: none;
+}
+.theme-premium.platform-shell .setter-operator .setter-card-actions .setter-card-book {
+  color: var(--ep-brand); border-color: var(--ep-brand-soft); background: var(--ep-brand-faint);
+}
+.theme-premium.platform-shell .setter-operator .setter-card-actions .setter-card-book:hover {
+  background: var(--ep-brand-soft);
+}
+.setter-booking-title { justify-content: space-between; font-size: 15px; color: var(--ep-brand); }
+.setter-quick-days { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 10px 0; }
+.setter-quick-days button {
+  font: inherit; font-size: 13px; font-weight: 650; color: var(--ep-brand);
+  border: 1px solid var(--ep-border); border-radius: 12px; background: var(--ep-surface-raised);
+  padding: 8px 2px; min-height: 48px; cursor: pointer;
+}
+.setter-quick-days small { display: block; font-size: 12px; font-weight: 500; margin-top: 3px; }
+.setter-quick-days button[aria-pressed=true] { color: white; background: var(--ep-brand); }
+.setter-booking-review { text-align: center; font-size: 14px; }
+.setter-lead-dialog .setter-schedule { min-width: 0; }
+.setter-lead-dialog .setter-calendar-status p { font-size: 14px; line-height: 1.4; }
+@media (max-width:760px) {
+  .theme-premium.platform-shell .modal.setter-lead-dialog:not(.lead-drawer) > header { flex-wrap: wrap; }
+  .setter-lead-dialog header .setter-tools { flex-wrap: wrap; max-width: 100%; }
+  .setter-lead-dialog .content { grid-template-columns: minmax(0,1fr); }
+  .setter-lead-dialog .lead-date-trigger { padding-inline: 8px; font-size: 14px; }
+}

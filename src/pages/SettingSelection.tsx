@@ -12,6 +12,7 @@ const empty: SettingRoster = { entries: [], operators: [] };
 
 export function useSettingSelection(config: Config | undefined, leads: Lead[], stages: Record<string,string>, tasks: SalesTask[]) {
   const [roster, setRoster] = useState<SettingRoster>();
+  const [monitorId, setMonitorId] = useState<string | null>(null);
   const [view, setView] = useState<SettingView>("draft");
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState(new Set<string>());
@@ -44,6 +45,11 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
         if (error || !data?.entries || !data?.operators) throw new Error(error?.message || "Selezione non disponibile.");
         setLocal(false);
         setRoster(data as SettingRoster);
+        if (action === "read" && config?.dedicated) {
+          const first = (data as SettingRoster).entries.find(entry => entry.setter_id);
+          setMonitorId(current => current ?? (data.entries.every((e: {setter_id:string|null}) => e.setter_id)
+            ? first?.setter_id || "" : ""));
+        }
         try {
           const known = new Set(data.entries.map((item: {lead_id:string})=>item.lead_id));
           const pending = updateDraft(localStorage.getItem(storageKey),"read",[]).filter(id=>!known.has(id));
@@ -53,6 +59,7 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
         } catch { setError("Non riesco a verificare eventuali bozze locali."); }
       }
       if (action !== "read") {
+        setMonitorId(action === "assign" ? operator || "" : "");
         setChosen(new Set());
         const labels = {add:"aggiunti alla lista privata",remove:"rimossi dalla lista",assign:"assegnati",withdraw:"riportati nella lista privata"};
         setMessage("Lead " + labels[action] + " · " + ids.length);
@@ -70,6 +77,7 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
   }, [active, run]);
 
   const entries = useMemo(() => new Map(roster?.entries.map(item => [item.lead_id,item])), [roster]);
+  const monitor = config?.dedicated ? roster?.operators.find(person => person.id === monitorId) : undefined;
   const booked = useMemo(()=>bookedLeads(tasks),[tasks]);
   const callable = useMemo(()=>new Set(leads.filter(lead=>!booked.has(lead.id)
     && eligibleForSetting(lead,stages[lead.stage_id] || "")).map(lead=>lead.id)),[booked, leads, stages]);
@@ -84,9 +92,14 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
     if (!busy) setChosen(current => toggleGroup(current,rows.map(row=>row.id)));
   }
   function change(next: SettingView) {
-    setView(next); setChosen(new Set()); setError(""); setMessage("");
+    if (monitor) void run("read");
+    setMonitorId(""); setView(next); setChosen(new Set()); setError(""); setMessage("");
   }
   return {
+    monitor, showMonitor: (id: string) => {
+      setMonitorId(id); setChosen(new Set()); setError(""); setMessage("");
+      void run("read");
+    },
     importIds:toImport.filter(id=>callable.has(id)), invalid: ids.some(id=>!callable.has(id)),
     active, config, selected, mode, available, entries, roster, local, busy, error, message, restricted, run, toggle, change,
     start: () => { setPicking(true); change("pick"); },
@@ -139,7 +152,8 @@ export function SettingTools({selection: s, visible}: {selection: Selection; vis
   return <section className="setting-manager" aria-label="Gestione Pipeline Setting">
     <div className="setting-head">
       <div><h1>{s.config.dedicated ? "Pipeline Setting" : "Seleziona per Setting"}</h1>
-        <p>{s.mode === "assigned" ? "Controlla chi sta chiamando i centri e gli esiti delle chiamate."
+        <p>{s.monitor ? "Sola lettura · Solo le discovery confermate entrano nel tuo calendario e spostano il lead in DISCOVERY."
+          : s.mode === "assigned" ? "Controlla chi sta chiamando i centri e gli esiti delle chiamate."
           : s.mode === "pick" ? "Seleziona anche da più colonne. Le schede restano nella pipeline originale."
           : "Lista privata. Solo i lead che assegni saranno visibili a chi chiama."}</p>
       </div>
@@ -150,9 +164,13 @@ export function SettingTools({selection: s, visible}: {selection: Selection; vis
     </div>
     <div className="setting-actions">
       {s.config.dedicated && s.mode !== "pick" && <div className="setting-tabs">
-        <button type="button" disabled={s.busy} aria-pressed={s.mode==="draft"} onClick={()=>s.change("draft")}>Da assegnare · {entries.length-assigned}</button>
-        <button type="button" disabled={s.busy} aria-pressed={s.mode==="assigned"} onClick={()=>s.change("assigned")}>Assegnati · {assigned}</button>
+        {operators.map(person => <button key={person.id} type="button" disabled={s.busy}
+          aria-pressed={s.monitor?.id === person.id} onClick={()=>s.showMonitor(person.id)}>
+          Pipeline di {person.name || person.email}</button>)}
+        <button type="button" disabled={s.busy} aria-pressed={!s.monitor && s.mode==="draft"} onClick={()=>s.change("draft")}>Da assegnare · {entries.length-assigned}</button>
+        <button type="button" disabled={s.busy} aria-pressed={!s.monitor && s.mode==="assigned"} onClick={()=>s.change("assigned")}>Assegnati · {assigned}</button>
       </div>}
+      {!s.monitor && <>
       {s.mode === "pick" && <button type="button" className="btn" disabled={s.busy} onClick={s.cancel}>Annulla</button>}
       <SelectGroup leads={visible} title="tutti i lead visibili" />
       <span className="setting-count" role="status">{n} selezionati</span>
@@ -165,11 +183,12 @@ export function SettingTools({selection: s, visible}: {selection: Selection; vis
       </>}
       {s.mode === "assigned" && n>0 && <button className="btn" disabled={s.busy || s.restricted} onClick={()=>confirm("withdraw")}>Ritira incarico</button>}
       {s.mode !== "pick" && <button className="btn small" disabled={s.busy} onClick={()=>void s.run("read")}>Aggiorna</button>}
+      </>}
     </div>
     {s.busy && <span role="status">Aggiornamento…</span>}
     {s.local && <p role="status">Bozza privata su questo browser. L’assegnazione richiede l’aggiornamento del database.</p>}
     {s.mode === "draft" && s.invalid && <p>Seleziona solo lead con telefono ancora da contattare o richiamare e senza discovery o demo in agenda.</p>}
-    {s.mode === "draft" && !s.local && s.importIds.length>0 && <button className="btn" disabled={s.busy}
+    {!s.monitor && s.mode === "draft" && !s.local && s.importIds.length>0 && <button className="btn" disabled={s.busy}
       onClick={()=>void s.run("add",s.importIds)}>Importa dalla bozza di questo browser · {s.importIds.length}</button>}
     {s.restricted && <p>Le discovery già prenotate restano nello storico.</p>}
     {s.error && <p className="notice err" role="alert">{s.error}</p>}

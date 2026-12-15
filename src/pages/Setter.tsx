@@ -1,18 +1,18 @@
-import { useHiddenPipeline, excludeArchived } from "../pipelineVisibility";
+import { matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
+import { canScheduleDiscovery, canConfirmDiscovery, quickDays, romeAppointmentTime, type SlotStatus } from "../settingDiscovery";
 import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDraggable, useDroppable,
   useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { AppointmentTime } from "../AppointmentFields";
 import LeadDateTimePicker from "../LeadDateTimePicker";
 import { withTimeout } from "../async";
-import { leadSearchFilter, leadSearchMatcher, leadSearchText } from "../leadSearch";
+import { leadSearchMatcher } from "../leadSearch";
 import { romeStamp, romeToday } from "../dates";
 import { reportRange } from "../dailySales";
-import { matchesSetterQueue, setterWorkQueue, setterColumns as columns, summarizeSetterQueue, type SetterQueueFilter, type SetterStage } from "../setterQueue";
+import { matchesSetterQueue, setterWorkQueue, setterColumns as columns, type SetterQueueFilter, type SetterStage } from "../setterQueue";
 import { supabase } from "../supabaseClient";
 import SetterInstructions from "./SetterInstructions";
 import SetterLeadNotes from "./SetterLeadNotes";
-import SetterTeamOverview from "./SetterTeamOverview";
 import "./Setter.css";
 import "./SettingSelection.css";
 
@@ -32,26 +32,9 @@ type SetterLead = {
 };
 type SetterTotals = { contacts: number; answered: number; booked: number; held: number };
 type Workspace = { queue: SetterLead[]; totals: SetterTotals };
-type Staff = { id: string; role: string; full_name: string | null; email: string | null; client_id: string | null };
-type LeadChoice = { id: string; name: string | null; phone: string | null };
 
-const labelFor = (person: Staff) => person.full_name || person.email || "Utente";
 const errorMessage = (reason: unknown) => typeof reason === "object" && reason && "message" in reason
   ? String(reason.message) : "Operazione non riuscita. Riprova.";
-
-const romeClock = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit",
-});
-
-function romeAppointmentTime(value: string) {
-  // For modern dates Rome uses UTC+2 in summer and UTC+1 in winter.
-  // Round-trip the wall time so the skipped hour in spring is rejected.
-  return ["+02:00", "+01:00"].map(offset => Date.parse(value + offset))
-    .find(instant => Number.isFinite(instant) && romeClock.format(instant).replace(" ", "T") === value) ?? NaN;
-}
-
-type SlotStatus = "checking" | "free" | "occupied" | "error";
 
 async function setterCalendarRequest(body: Record<string, unknown>) {
   const { data, error } = await withTimeout(supabase.functions.invoke("setter-calendar-booking", { body }), 25_000);
@@ -66,30 +49,31 @@ async function setterCalendarRequest(body: Record<string, unknown>) {
 }
 
 async function readSetterWorkspace(clientId: string, from: string, to: string, setterId: string | null = null) {
-  const { data, error } = await withTimeout(supabase.rpc("setting_operator_workspace", {
+  const { data, error } = await withTimeout(supabase.rpc(setterId ? "get_setter_workspace" : "setting_operator_workspace", {
     p_client_id: clientId, p_setter_id: setterId, p_from: from, p_to: to,
   }));
   if (error) throw error;
   return data as Workspace;
 }
 
-export default function Setter({ clientId, admin }: { clientId: string; admin: boolean }) {
+type SetterProps = { clientId: string } & (
+  | { admin: false; monitorId?: never; entries?: never }
+  | { admin: true; monitorId: string; entries: SettingEntry[] }
+);
+
+export default function Setter({ clientId, admin, monitorId, entries }: SetterProps) {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [lastUpdated, setLastUpdated] = useState(0);
-  const [scopedKpis, setScopedKpis] = useState<{ scope: string; totals?: SetterTotals; error?: string }>();
   const [period, setPeriod] = useState<"today" | "week" | "month">("today");
-  const [owner, setOwner] = useState("");
   const [metricsOpen, setMetricsOpen] = useState(false);
   const metricsId = useId();
-  const [staff, setStaff] = useState<Staff[]>([]);
-  const [staffError, setStaffError] = useState("");
   const [filter, setFilter] = useState<SetterQueueFilter>("all");
   const [mobileColumn, setMobileColumn] = useState<SetterStage>("new");
   const [search, setSearch] = useState("");
   const [activeLeadId, setActiveLeadId] = useState<string>();
   const [dragLead, setDragLead] = useState<SetterLead>();
   const [moving, setMoving] = useState(false);
-  const [bookFromDrop, setBookFromDrop] = useState(false);
+  const [startWithBooking, setStartWithBooking] = useState(false);
   const movingRef = useRef(false);
   const dragSensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
@@ -97,20 +81,16 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
     useSensor(KeyboardSensor),
   );
   const [workFeedback, setWorkFeedback] = useState("");
-  const [assignOpen, setAssignOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const version = useRef(0);
-  const queueHeading = useRef<HTMLHeadingElement>(null);
   const workedInSequence = useRef(new Set<string>());
 
   const today = romeToday();
   const dates = period === "today" ? { from: today, to: today } : reportRange(today, period);
   const { from, to } = dates;
   const now = lastUpdated || Date.now();
-  const metricsScope = `${owner}:${from}:${to}:${lastUpdated}`;
-  const currentKpis = scopedKpis?.scope === metricsScope ? scopedKpis : undefined;
-  const totals = admin && owner ? currentKpis?.totals : loading ? undefined : workspace?.totals;
+  const totals = loading ? undefined : workspace?.totals;
   const activeLead = workspace?.queue.find(lead => lead.lead_id === activeLeadId);
 
   const load = useCallback(async (quiet = false) => {
@@ -118,7 +98,12 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
     if (!quiet) setLoading(true);
     setError("");
     try {
-      const workspace = await readSetterWorkspace(clientId, from, to);
+      const workspace = await readSetterWorkspace(clientId, from, to, monitorId);
+      if (admin) {
+        const assignments = new Map(entries.map(entry => [entry.lead_id, entry]));
+        workspace.queue = workspace.queue.filter(item =>
+          matchesOperatorAssignment(monitorId, item, assignments.get(item.lead_id)));
+      }
       if (version.current === request) {
         setWorkspace(workspace);
         setLastUpdated(Date.now());
@@ -128,12 +113,12 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
     } finally {
       if (version.current === request) setLoading(false);
     }
-  }, [clientId, from, to]);
+  }, [clientId, from, to, admin, monitorId, entries]);
 
   useEffect(() => { void load(); return () => { version.current += 1; }; }, [load]);
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible" && !movingRef.current) void load(true); };
-    const timer = window.setInterval(refresh, admin ? 60_000 : 15_000);
+    const timer = window.setInterval(refresh, 15_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -142,66 +127,23 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [admin, load]);
-  useEffect(() => {
-    if (!admin || !owner || !lastUpdated) return;
-    let active = true;
-    readSetterWorkspace(clientId, from, to, owner).then(result => {
-      if (active) setScopedKpis({ scope: metricsScope, totals: result.totals });
-    }).catch(reason => { if (active) setScopedKpis({ scope: metricsScope, error: errorMessage(reason) }); });
-    return () => { active = false; };
-  }, [admin, owner, lastUpdated, from, to, clientId, metricsScope]);
-  useEffect(() => {
-    if (!admin) return;
-    let active = true;
-    withTimeout(supabase.rpc("list_users")).then(({ data, error }) => {
-      if (error) throw error;
-      if (active) setStaff(((data || []) as Staff[]).filter(person => person.client_id === clientId));
-    }).catch(reason => { if (active) setStaffError(errorMessage(reason)); });
-    return () => { active = false; };
-  }, [admin, clientId]);
-
   const shown = useMemo(() => {
     const matchesSearch = leadSearchMatcher(search);
     return (workspace?.queue || []).filter(lead => {
-      if (admin && owner && lead.setter_id !== owner) return false;
       if (!matchesSearch(lead)) return false;
       return matchesSetterQueue(lead, filter, today, now);
     });
-  }, [workspace, search, admin, owner, filter, today, now]);
+  }, [workspace, search, filter, today, now]);
   const grouped = columns.map(([id, title]) => ({ id, title, leads: shown.filter(lead => lead.state === id) }));
-
-  const team = useMemo(() => {
-    if (!admin) return [];
-    const queues = new Map(staff.filter(person => person.role === "setter").map(person =>
-      [person.id, { name: labelFor(person), leads: [] as SetterLead[] }]));
-    for (const lead of workspace?.queue ?? []) {
-      const entry = queues.get(lead.setter_id) ?? { name: lead.setter_name, leads: [] };
-      entry.leads.push(lead);
-      queues.set(lead.setter_id, entry);
-    }
-    return [...queues].map(([id, { name, leads }]) => ({ id, name, total: leads.length, ...summarizeSetterQueue(leads, today, now) }))
-      .sort((a, b) => b.overdue - a.overdue || a.name.localeCompare(b.name, "it"));
-  }, [admin, staff, workspace, today, now]);
-
-  function openQueue(setterId: string, nextFilter: SetterQueueFilter) {
-    setOwner(setterId);
-    setFilter(nextFilter);
-    setSearch("");
-    const entries = workspace?.queue.filter(lead => !setterId || lead.setter_id === setterId);
-    const firstStage = columns.find(([stage]) => entries?.some(lead => lead.state === stage))?.[0];
-    setMobileColumn(nextFilter === "today" || nextFilter === "overdue" ? "follow_up" : firstStage ?? "new");
-    queueHeading.current?.focus({ preventScroll: true });
-    queueHeading.current?.scrollIntoView({ block: "start" });
-  }
 
   const searching = Boolean(search.trim());
   const showWorkQueue = filter === "priority" && !searching;
   const priorityGroups = setterWorkQueue(workspace?.queue || [], today, now);
 
-  function openLead(id: string) {
+  function openLead(id: string, booking = false) {
     workedInSequence.current.clear();
     setWorkFeedback("");
-    setBookFromDrop(false);
+    setStartWithBooking(booking);
     setActiveLeadId(id);
   }
 
@@ -217,8 +159,7 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
         return;
       }
       setError("");
-      openLead(lead.lead_id);
-      setBookFromDrop(true);
+      openLead(lead.lead_id, true);
       return;
     }
     movingRef.current = true;
@@ -253,7 +194,8 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
 
   function renderLeadCard(lead: SetterLead, draggable = false) {
     return <SetterCard key={lead.lead_id} lead={lead} admin={admin} now={now}
-      draggable={draggable && lead.state !== "booked" && !moving} onOpen={() => openLead(lead.lead_id)} />;
+      draggable={draggable && lead.state !== "booked" && !moving} onOpen={() => openLead(lead.lead_id)}
+      onBook={!admin && canScheduleDiscovery(lead.state) ? () => openLead(lead.lead_id, true) : undefined} />;
   }
 
   const firstMatchingColumn = searching && !grouped.some(column => column.id === mobileColumn && column.leads.length)
@@ -270,49 +212,26 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
       <div className="setter-metrics-body" id={metricsId}>
         <div className="setter-tools">
           <h2>KPI setter</h2>
-          {!admin && <button className="btn" type="button" disabled={loading} onClick={() => void load()}>Aggiorna</button>}
+          <button className="btn" type="button" disabled={loading} onClick={() => void load()}>Aggiorna</button>
           <label>Periodo <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}><option value="today">Oggi</option><option value="week">Settimana</option><option value="month">Mese</option></select></label>
         </div>
         <div className="setter-metric-grid">
           {([["contacts", "Tentativi telefonici"], ["answered", "Risposte"], ["booked", "Discovery prenotate"], ["held", "Discovery svolte"]] as const).map(([id, label]) =>
             <article key={id}><span>{label}</span><strong>{totals?.[id] ?? "—"}</strong></article>)}
         </div>
-        {admin && owner && currentKpis?.error && <p className="notice warn" role="status">KPI del setter non disponibili. {currentKpis.error}</p>}
       </div>
     </section>
   );
 
-  return <div className={`page setter-page${admin ? "" : " setter-operator"}`}>
-    <header className="setter-heading">
-      <div><h1>{admin ? "Setter" : "Pipeline Setting"}</h1>{admin && <p>Controlla le code del team e i prossimi appuntamenti.</p>}</div>
-      <div className="setter-tools">
-        <SetterInstructions />
-        {admin && <button className="btn primary" onClick={() => setAssignOpen(true)}>Assegna lead</button>}
-        {admin && <button className="btn" onClick={() => void load()} disabled={loading}>Aggiorna</button>}
-      </div>
-    </header>
+  return <div className="page setter-page setter-operator">
+    {!admin && <header className="setter-heading">
+      <div><h1>Pipeline Setting</h1></div>
+      <div className="setter-tools"><SetterInstructions /></div>
+    </header>}
     {error && <p className="notice err" role="alert">{error}</p>}
-    {staffError && <p className="notice warn" role="status">Elenco utenti indisponibile. {staffError}</p>}
-    {admin && <>
-      <SetterTeamOverview summaries={team} selected={owner} now={now} loaded={Boolean(workspace)} onOpen={openQueue} />
-      <div className="setter-queue-heading">
-        <h2 tabIndex={-1} ref={queueHeading}>{owner ? `Pipeline di ${team.find(person => person.id === owner)?.name || "Setter"}` : "Tutte le pipeline"}</h2>
-        {(owner || filter !== "all") && <button className="btn" type="button" onClick={() => openQueue("", "all")}>Tutti i setter</button>}
-      </div>
-    </>}
     {admin && metrics}
-    {admin ? <div className="setter-tools setter-filters">
-      <label className="sr-only" htmlFor="setter-lead-search">Cerca in postazione</label>
-      <input id="setter-lead-search" type="search" placeholder="Nome, telefono o email" value={search} onChange={event => setSearch(event.target.value)} />
-      <div className="segmented" aria-label="Filtra la coda">
-        {([["all","Tutti"],["new","Nuovi"],["today","Richiami di oggi"],["overdue","Scaduti"]] as const).map(([id,label]) =>
-          <button key={id} className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => {
-            setFilter(id);
-            setMobileColumn(id === "today" || id === "overdue" ? "follow_up" : "new");
-          }}>{label}</button>)}
-      </div>
-    </div> : <div className="setter-pipeline-toolbar" aria-label="Strumenti pipeline setter">
-      <span className="setter-lead-total" role="status">{workspace ? `${workspace.queue.length} lead assegnati` : "Lead assegnati"}</span>
+    <div className="setter-pipeline-toolbar" aria-label="Strumenti pipeline setter">
+      <span className="setter-lead-total" role="status">{workspace ? `${workspace.queue.length} lead ${workspace.queue.length === 1 ? "assegnato" : "assegnati"}` : "Lead assegnati"}</span>
       <input type="search" aria-label="Cerca lead" placeholder="Cerca lead…" value={search} onChange={event => setSearch(event.target.value)} />
       <label>Vista<select value={filter} onChange={event => {
         setFilter(event.target.value === "priority" ? "priority" : "all");
@@ -320,7 +239,7 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
       }}>
         <option value="all">Pipeline</option><option value="priority">Da fare adesso</option>
       </select></label>
-    </div>}
+    </div>
     {!activeLead && workFeedback && <p className="setter-work-feedback" role="status">{workFeedback}</p>}
     {loading && !workspace && <p role="status">Caricamento postazione…</p>}
     {workspace && (showWorkQueue ? <div className="setter-work-queue">
@@ -341,30 +260,35 @@ export default function Setter({ clientId, admin }: { clientId: string; admin: b
       </div>
       <div className="setter-board">
         {grouped.map(({ id, title, leads }) => <SetterDropColumn key={id} stage={id} title={title}
-          active={id === visibleColumn} admin={admin} count={leads.length} disabled={admin || moving}>
+          active={id === visibleColumn} count={leads.length} disabled={admin || moving}>
           {leads.length ? leads.map(lead => renderLeadCard(lead, !admin)) : <p className="muted">Nessun lead in questa colonna.</p>}
         </SetterDropColumn>)}
       </div>
       <DragOverlay>{dragLead && <div className="setter-card setter-drag-preview">{dragLead.name || "Lead senza nome"}</div>}</DragOverlay>
     </DndContext>)}
     {!admin && metrics}
-    {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} feedback={workFeedback} startBooking={bookFromDrop}
+    {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} feedback={workFeedback} startBooking={startWithBooking}
       onClose={() => { setActiveLeadId(undefined); setWorkFeedback(""); }}
-      onSaved={booked => {
+      onSaved={bookedAt => {
         workedInSequence.current.add(activeLead.lead_id);
         const next = priorityGroups.flatMap(group => group.leads).find(lead => !workedInSequence.current.has(lead.lead_id));
-        setWorkFeedback(`${booked ? "Discovery prenotata" : "Esito salvato"} · ${activeLead.name || "Lead"}`);
-        setBookFromDrop(false);
+        setWorkFeedback(`${bookedAt ? "Discovery prenotata con Ettore · " + romeStamp(bookedAt) : "Esito salvato"} · ${activeLead.name || "Lead"}`);
+        setStartWithBooking(false);
         setActiveLeadId(next?.lead_id);
         void load(true);
       }} />}
-    {assignOpen && admin && <AssignmentDialog clientId={clientId} staff={staff} onClose={() => setAssignOpen(false)}
-      onSaved={async () => { setAssignOpen(false); await load(); }} />}
   </div>;
 }
 
-function SetterCard({ lead, admin, now, draggable, onOpen }: {
-  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void;
+function CalendarIcon() {
+  return <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 3v5m-2.5-2.5h5"/>
+  </svg>;
+}
+
+function SetterCard({ lead, admin, now, draggable, onOpen, onBook }: {
+  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void; onBook?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: lead.lead_id, disabled: !draggable,
@@ -374,31 +298,34 @@ function SetterCard({ lead, admin, now, draggable, onOpen }: {
     <button ref={setActivatorNodeRef} type="button" className="setter-card-main"
       {...(draggable ? attributes : undefined)} onClick={onOpen}>
       <strong>{lead.name || "Lead senza nome"}</strong>
-      {!admin && lead.phone && <small>{lead.phone}</small>}
+      {lead.phone && <small>{lead.phone}</small>}
       {lead.source && <small>{lead.source}</small>}
-      {admin && <small>In carico a {lead.state === "booked" ? lead.seller_name : lead.setter_name}</small>}
       {lead.discovery_at && <small>Discovery · {romeStamp(lead.discovery_at)}</small>}
       {lead.callback_at && <small className={Date.parse(lead.callback_at) < now ? "setter-overdue" : ""}>Richiamo · {romeStamp(lead.callback_at)}</small>}
       {lead.last_outcome && <small>{outcomes[lead.last_outcome]}</small>}
     </button>
-    {lead.phone && <a className={admin ? "btn small" : "btn small primary"}
-      onMouseDown={event => event.stopPropagation()}
-      onTouchStart={event => event.stopPropagation()}
-      onKeyDown={event => event.stopPropagation()}
-      onClick={admin ? undefined : onOpen}
+    {!admin && <div className="setter-card-actions" onMouseDown={event=>event.stopPropagation()}
+      onTouchStart={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
+    {lead.phone && <a className="btn small primary"
+      onClick={onOpen}
       href={`tel:${lead.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama</a>}
+    {onBook && <button className="btn small setter-card-book" type="button" aria-haspopup="dialog"
+      aria-label={`Prenota discovery con ${lead.name || lead.phone || "questo lead"}`} onClick={onBook}>
+      <CalendarIcon/> Prenota
+    </button>}
+    </div>}
   </article>;
 }
 
-function SetterDropColumn({ stage, title, active, admin, count, disabled, children }: {
-  stage: SetterStage; title: string; active: boolean; admin: boolean; count: number;
+function SetterDropColumn({ stage, title, active, count, disabled, children }: {
+  stage: SetterStage; title: string; active: boolean; count: number;
   disabled: boolean; children: React.ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage, data: { stage }, disabled });
   return <section ref={setNodeRef} className="panel setter-column" id={`setter-column-${stage}`}
     aria-label={title} data-stage={stage} data-mobile-active={active} data-drop-target={isOver}>
-    <h3>{!admin && <i aria-hidden="true" />}{title} <span>{count}</span></h3>
-    {admin ? children : <div className="setter-column-cards">{children}</div>}
+    <h3><i aria-hidden="true" />{title} <span>{count}</span></h3>
+    <div className="setter-column-cards">{children}</div>
   </section>;
 }
 
@@ -415,7 +342,7 @@ function SetterStageTab({ stage, title, count, active, droppable, disabled, onSe
 }
 
 function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClose, onSaved }: {
-  clientId: string; lead: SetterLead; admin: boolean; feedback: string; startBooking: boolean; onClose: () => void; onSaved: (booked: boolean) => void;
+  clientId: string; lead: SetterLead; admin: boolean; feedback: string; startBooking: boolean; onClose: () => void; onSaved: (bookedAt: string | null) => void;
 }) {
   const workAllowed = !admin && lead.state !== "booked";
   const [action, setAction] = useState<SetterAction | "">(startBooking ? "book" : "");
@@ -432,14 +359,20 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
   const schedule = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const request = useRef<string>();
-  const canBook = workAllowed && lead.state !== "not_interested";
-  const isBooking = action === "book";
+  const canBook = workAllowed && canScheduleDiscovery(lead.state);
+  const isBooking = canBook && action === "book";
   const needsCallbackTime = showCallback && (action === "answered" || action === "no_answer");
   const timeRequired = isBooking || needsCallbackTime;
   const slotStatus = slot?.time === time ? slot.status : "checking";
   const timeMs = isBooking ? romeAppointmentTime(time) : Date.parse(time);
   const validFutureTime = timeMs > Date.now();
-  const readyToSave = action && (!timeRequired || validFutureTime) && (!isBooking || slotStatus === "free");
+  const readyToSave = action === "book" ? canBook && canConfirmDiscovery(lead.state, time, slot)
+    : Boolean(action) && (!timeRequired || validFutureTime);
+
+  function changeBookingTime(value: string) {
+    if (busy || value === time) return;
+    setTime(value); setSlot(undefined); setError(""); request.current = undefined;
+  }
 
   useEffect(() => {
     if (!isBooking || !validFutureTime) return;
@@ -462,7 +395,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
     }
   }, [action, timeRequired]);
 
-  function choose(next: SetterAction) {
+  function choose(next: SetterAction | "") {
     if (next === action) return;
     setAction(next); setTime(""); setSlot(undefined); setShowCallback(false); setSkipCall(false); setError("");
     request.current = undefined;
@@ -470,7 +403,10 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!workAllowed || !action || savingNote || unsavedNote || pending.current || (isBooking && (!canBook || slotStatus !== "free"))) return;
+    if (!workAllowed || !action || savingNote || unsavedNote || pending.current) return;
+    if (action === "book" && (!canBook || !canConfirmDiscovery(lead.state, time, slot))) {
+      return setError("Scegli un orario futuro e attendi la conferma della disponibilità.");
+    }
     if (isBooking && !time) return setError("Scegli data e ora della Discovery.");
     if (needsCallbackTime && !time) return setError("Scegli data e ora del richiamo.");
     if (time && !validFutureTime) return setError("Scegli data e ora future.");
@@ -491,7 +427,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
           {...args, p_outcome: action, p_callback_at: scheduledAt}));
         if (error) throw error;
       }
-      onSaved(isBooking);
+      onSaved(isBooking ? scheduledAt : null);
     } catch (reason) {
       if (isBooking && typeof reason === "object" && reason && "occupied" in reason && reason.occupied) {
         setSlot({ time, status: "occupied" });
@@ -509,27 +445,36 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
       <form className="content" id={formId} onSubmit={event => void submit(event)}>
         {feedback && <p className="setter-work-feedback" role="status">{feedback}</p>}
         {(lead.phone || lead.email) && <div className="setter-tools setter-contact-tools">
-          {lead.phone && <a className="btn primary" href={`tel:${lead.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama {lead.phone}</a>}
+          {admin ? <span>{lead.phone}</span> : lead.phone && <a className="btn primary" href={`tel:${lead.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama {lead.phone}</a>}
           {lead.email && <span>{lead.email}</span>}
         </div>}
         {lead.discovery_at && <p>Discovery · {romeStamp(lead.discovery_at)}</p>}
         {workAllowed && <>
-          {canBook && <button className={`btn setter-discovery-action${isBooking ? " primary" : ""}`} type="button"
-            aria-pressed={isBooking} disabled={busy} onClick={() => choose("book")}>Prenota Discovery</button>}
-          <div className="setter-tools setter-outcome-tools" role="group" aria-label="Esito chiamata">
+          {canBook && !isBooking && <button className="btn primary setter-discovery-action" type="button"
+            disabled={busy} onClick={() => choose("book")}><CalendarIcon/> Prenota discovery con Ettore</button>}
+          {!isBooking && <div className="setter-tools setter-outcome-tools" role="group" aria-label="Esito chiamata">
             {Object.entries(outcomes).map(([key,label]) => <button key={key} type="button" className={action === key ? "btn primary" : "btn"} aria-pressed={action === key} disabled={busy} onClick={() => choose(key as Outcome)}>{label}</button>)}
-          </div>
+          </div>}
           {(action === "answered" || action === "no_answer") && <label className="setter-callback-option"><input type="checkbox" checked={showCallback} disabled={busy} onChange={e => {setShowCallback(e.target.checked);setTime("");}} /> Fissa un richiamo</label>}
           {timeRequired && <div className="setter-schedule" ref={schedule}>
             {isBooking ? <>
-              <AppointmentTime type="discovery" value={time} disabled={busy} onChange={value => {
-                setTime(value); setSlot(undefined); setError(""); request.current = undefined;
-              }} revealPanel />
+              <div className="setter-booking-title">
+                <strong><CalendarIcon/> Calendario di Ettore</strong>
+                <button className="btn small" type="button" disabled={busy} onClick={() => choose("")}>Indietro</button>
+              </div>
+              <div className="setter-quick-days" role="group" aria-label="Scelta rapida del giorno">
+                {quickDays(romeToday()).map(({label,date})=><button type="button" key={date} disabled={busy}
+                  aria-pressed={time.startsWith(date + "T")}
+                  onClick={() => changeBookingTime(date + "T" + (time.split("T")[1] || ""))}>
+                  {label}<small>{date.slice(8)}/{date.slice(5,7)}</small>
+                </button>)}
+              </div>
+              <AppointmentTime type="discovery" value={time} disabled={busy} onChange={changeBookingTime} revealPanel />
               <div className="setter-calendar-status">
                 <p role="status" className={slotStatus === "free" && validFutureTime ? "setter-note-status" : "muted"}>
-                  {!validFutureTime ? "Scegli data e ora (fuso di Roma) per verificare la disponibilità di Ettore."
+                  {!validFutureTime ? (time.length === 16 ? "Scegli una data e un’ora future valide per Roma." : "Scegli giorno e ora per verificare la disponibilità. Orario di Roma.")
                     : slotStatus === "checking" ? "Verifica disponibilità su Google Calendar…"
-                    : slotStatus === "free" ? "Orario libero nel calendario di Ettore."
+                    : slotStatus === "free" ? "Orario libero nel calendario di Ettore. Conferma per prenotare."
                     : slotStatus === "occupied" ? "Orario occupato. Scegli un altro orario."
                     : slot?.message || "Disponibilità non verificata. Riprova per continuare."}
                 </p>
@@ -549,64 +494,13 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, startBooking, onClo
       {workAllowed && (action || unsavedNote) && <footer className="setter-dialog-footer">
         {error && <p className="notice err" role="alert">{error}</p>}
         {unsavedNote && <p className="muted">Salva la nota per continuare.</p>}
+        {isBooking && validFutureTime && <strong className="setter-booking-review">
+          {romeStamp(new Date(timeMs))} · Roma
+        </strong>}
         {action && <button className="btn primary" type="submit" form={formId} disabled={busy || savingNote || unsavedNote || !readyToSave}>
-          {busy ? "Salvataggio…" : isBooking ? "Conferma Discovery e continua" : "Salva e vai al prossimo"}
+          {busy ? "Salvataggio…" : isBooking ? "Conferma discovery e continua" : "Salva e vai al prossimo"}
         </button>}
       </footer>}
     </section>
   </div>;
-}
-
-function AssignmentDialog({ clientId, staff, onClose, onSaved }: { clientId: string; staff: Staff[]; onClose: () => void; onSaved: () => Promise<void> }) {
-  const formId = useId();
-  const hidden = useHiddenPipeline();
-  const [term, setTerm] = useState("");
-  const [choices, setChoices] = useState<LeadChoice[]>([]);
-  const [lead, setLead] = useState("");
-  const [setter, setSetter] = useState("");
-  const [seller, setSeller] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const saving = useRef(false);
-  const setters = staff.filter(person => person.role === "setter");
-  const sellers = staff.filter(person => person.role === "venditore");
-  useEffect(() => {
-    const query = leadSearchText(term);
-    if (query.length < 2) { setChoices([]); return; }
-    let active = true;
-    const timer = window.setTimeout(() => {
-      withTimeout(excludeArchived(supabase.from("leads").select("id,name,phone").eq("client_id", clientId), hidden)
-        .or(leadSearchFilter(query, ["name", "phone"])).order("name").limit(40)).then(({ data, error }) => {
-        if (error) throw error;
-        if (active) setChoices(data ?? []);
-      }).catch(reason => { if (active) setMessage(errorMessage(reason)); });
-    }, 240);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [clientId, term, hidden]);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!lead || !setter || !seller || saving.current) return;
-    saving.current = true; setBusy(true); setMessage("");
-    try {
-      const { error } = await withTimeout(supabase.rpc("assign_setter_lead", {p_lead_id: lead, p_setter_id: setter, p_seller_id: seller}));
-      if (error) throw error;
-      await onSaved();
-    } catch (reason) { setMessage(errorMessage(reason)); }
-    finally { saving.current = false; setBusy(false); }
-  }
-  return <div className="overlay setter-dialog-overlay"><section className="modal setter-dialog" role="dialog" aria-modal="true" aria-label="Assegna lead">
-    <header><h2>Assegna lead</h2><button className="btn small" disabled={busy} onClick={onClose}>Chiudi</button></header>
-    <form className="content" id={formId} onSubmit={event => void submit(event)}>
-      {!setters.length && <p className="notice warn">Crea un accesso Setter in Impostazioni → Accessi per iniziare.</p>}
-      <label>Cerca lead<input type="search" value={term} onChange={e => {setTerm(e.target.value);setLead("");setChoices([]);}} disabled={busy} /></label>
-      <label>Lead<select value={lead} onChange={e => setLead(e.target.value)} disabled={busy}><option value="">Seleziona il contatto</option>{choices.map(item => <option key={item.id} value={item.id}>{item.name || item.phone || "Lead senza nome"}</option>)}</select></label>
-      <label>Setter<select value={setter} onChange={e => setSetter(e.target.value)} disabled={busy}><option value="">Seleziona</option>{setters.map(person => <option key={person.id} value={person.id}>{labelFor(person)}</option>)}</select></label>
-      <label>Venditore per la discovery<select value={seller} onChange={e => setSeller(e.target.value)} disabled={busy}><option value="">Seleziona</option>{sellers.map(person => <option key={person.id} value={person.id}>{labelFor(person)}</option>)}</select></label>
-    </form>
-    <footer className="setter-dialog-footer">
-      {message && <p role="alert" className="notice err">{message}</p>}
-      <button className="btn primary" type="submit" form={formId} disabled={!lead || !setter || !seller || busy}>{busy ? "Salvataggio…" : "Assegna lead"}</button>
-    </footer>
-  </section></div>;
 }

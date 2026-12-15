@@ -132,6 +132,30 @@ export default function Calendar({ client, meName, userId, admin = false, header
     } finally { if (version === loadVersion.current) setLoading(false); }
   }, [client.id, showOwnerCalendar, weekEnd, weekStart, readSchedule]);
   useEffect(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]);
+  // Refresh confirmed operator bookings in an open week. Load the complete CRM
+  // record rather than the intermediate INSERT, before the Google ID is linked.
+  useEffect(() => {
+    if (!ownerSync) return;
+    let timer: number | undefined;
+    const channel = supabase.channel("calendar-discoveries-" + client.id)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "sales_tasks", filter: `client_id=eq.${client.id}`,
+      }, payload => {
+        if (payload.eventType === "DELETE") return;
+        const task = payload.new as SalesTask;
+        if (!task.setter_id || task.appointment_type !== "discovery" || !task.google_event_id) return;
+        const at = Date.parse(task.due_at);
+        if (at < weekStart.getTime() || at >= weekEnd.getTime()) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (!document.hidden) void load();
+        }, 400);
+      }).subscribe();
+    return () => {
+      window.clearTimeout(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [client.id, ownerSync, weekStart, weekEnd, load]);
   // Refresh external bookings when returning from Calendly, without replacing an open form.
   useEffect(() => {
     if (selected || ownerEvent || createOpen || saleOpen || loading || leadLoading || !googleCalendarConfigured()) return;
