@@ -7,12 +7,12 @@ const labels: Record<AppointmentOutcome, string> = {
   won: CLOSING_WON_LABEL, lost: "Offerta rifiutata",
 };
 
-export function AppointmentTime({ type, value, disabled, onChange, revealPanel, durationMinutes = APPOINTMENT_DURATION[type] }: {
-  type: AppointmentType; value: string; disabled?: boolean; onChange: (value: string) => void; revealPanel?: boolean; durationMinutes?: number;
+export function AppointmentTime({ type, value, disabled, onChange, revealPanel, dateOnly, durationMinutes = APPOINTMENT_DURATION[type] }: {
+  type: AppointmentType; value: string; disabled?: boolean; onChange: (value: string) => void; revealPanel?: boolean; dateOnly?: boolean; durationMinutes?: number;
 }) {
   return <div>
     <p className="calendar-duration">{APPOINTMENT_LABELS[type]} · {durationMinutes} min</p>
-    <LeadDateTimePicker value={value} disabled={!!disabled} onChange={onChange} revealPanel={revealPanel} />
+    <LeadDateTimePicker value={value} disabled={!!disabled} onChange={onChange} revealPanel={revealPanel} dateOnly={dateOnly} />
   </div>;
 }
 
@@ -36,13 +36,14 @@ export function AppointmentOutcomeChoices({ type, value, bookedLabel, disabled, 
 }
 
 export function LeadBookingForm({ type, due, note, busy, canConfirm, onDue, onNote, onCancel, onConfirm,
-  children, status, noteLimit, revealPanel }: {
+  children, status, noteLimit, revealPanel, timeChoices }: {
   type: AppointmentType; due: string; note: string; busy: boolean; canConfirm: boolean;
   onDue: (value: string) => void; onNote: (value: string) => void; onCancel: () => void; onConfirm: () => void;
-  children?: React.ReactNode; status?: React.ReactNode; noteLimit?: number; revealPanel?: boolean;
+  timeChoices?: React.ReactNode; children?: React.ReactNode; status?: React.ReactNode; noteLimit?: number; revealPanel?: boolean;
 }) {
   return <div className="activity-box lead-appointment-draft" id="lead-booking-form">
-    <AppointmentTime type={type} value={due} disabled={busy} onChange={onDue} revealPanel={revealPanel} />
+    <AppointmentTime type={type} value={due} disabled={busy} onChange={onDue} revealPanel={revealPanel} dateOnly={timeChoices !== undefined} />
+    {timeChoices}
     <details><summary>Opzioni</summary>
       {children}
       <label>Nota<textarea rows={2} maxLength={noteLimit} value={note} disabled={busy} onChange={event => onNote(event.target.value)} /></label>

@@ -57,14 +57,41 @@ function calendarFetch(token: string, path: string, method = "GET", body?: unkno
   });
 }
 
-async function isAvailable(token: string, start: string, end: string) {
+async function busyIntervals(token: string, start: string, end: string) {
   const response = await calendarFetch(token, "/freeBusy", "POST", {
     timeMin: start, timeMax: end, timeZone: TIME_ZONE, items: [{ id: CALENDAR }],
   });
   if (!response.ok) throw new Error(calendarError);
   const calendar = (await response.json()).calendars?.[CALENDAR];
   if (calendar?.errors?.length || !Array.isArray(calendar?.busy)) throw new Error(calendarError);
-  return calendar.busy.length === 0;
+  return calendar.busy as Interval[];
+}
+
+type Interval = { start: string; end: string };
+type Day = { owner_id: string; opens: string; closes: string; busy: Interval[] };
+const duration = 30 * 60_000;
+
+function freeStarts(day: Day, google: Interval[], now: number) {
+  const first = Date.parse(day.opens);
+  const close = Date.parse(day.closes);
+  if (close - first !== 12 * 60 * 60_000) throw new Error(calendarError);
+  const blocks = [...day.busy, ...google].map(range => {
+    const start = Date.parse(range.start), end = Date.parse(range.end);
+    if (!(end > start)) throw new Error(calendarError);
+    return { start, end };
+  });
+  const result: string[] = [];
+  for (let at = first; at + duration <= close; at += 15 * 60_000) {
+    if (at <= now || blocks.some(b => b.start < at + duration && b.end > at)) continue;
+    // The local UTC offset is constant between 08:00 and 20:00 in Rome.
+    const minutes = 480 + (at - first) / 60_000;
+    result.push(String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0"));
+  }
+  return result;
+}
+
+async function isAvailable(token: string, start: string, end: string) {
+  return (await busyIntervals(token, start, end)).length === 0;
 }
 
 function matchesBooking(event: any, id: string, start: string, end: string) {
@@ -89,20 +116,43 @@ Deno.serve(async request => {
 
     const payload = await request.json().catch(() => null);
     const booking = payload?.action === "book";
+    const listing = payload?.action === "slots";
+    const day = payload?.day;
     const startMs = typeof payload?.start === "string" ? Date.parse(payload.start) : NaN;
-    if ((!booking && payload?.action !== "availability") ||
+    if ((!booking && !listing && payload?.action !== "availability") ||
       typeof payload.contactId !== "string" || !UUID.test(payload.contactId) ||
-      typeof payload.databaseContact !== "boolean" || !Number.isFinite(startMs) || startMs <= Date.now() ||
+      typeof payload.databaseContact !== "boolean" ||
+      ((listing || day !== undefined) && (payload.databaseContact || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day))) ||
+      (!listing && (!Number.isFinite(startMs) || startMs <= Date.now())) ||
       (booking && (!UUID.test(payload.requestId ?? "") || typeof payload.recordCall !== "boolean" ||
         typeof payload.note !== "string" || payload.note.length > 3000))) {
       return reply({ error: "Dati della Discovery non validi." }, 400);
     }
-    const start = new Date(startMs).toISOString();
-    const end = new Date(startMs + 30 * 60_000).toISOString();
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
       auth: { persistSession: false },
       global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
     });
+    const readDay = (lease: string | null) => admin.rpc("setter_discovery_day", {
+      p_setter: user.id, p_lead: payload.contactId, p_day: day, p_lease: lease,
+    });
+    const ownerToken = async (id: string) => {
+      const { data: connection } = await admin.from("google_calendar_connections").select("refresh_token")
+        .eq("user_id", id).maybeSingle();
+      if (!connection?.refresh_token) return null;
+      return accessToken(connection.refresh_token);
+    };
+    const disconnected = () => reply({ error: "Google Calendar del titolare non è collegato." }, 503);
+    if (listing) {
+      const { data, error } = await readDay(null);
+      if (error) return reply({ error: error.code === "P0001" ? error.message : calendarError }, 409);
+      const schedule = data as Day;
+      const token = await ownerToken(schedule.owner_id);
+      if (!token) return disconnected();
+      const google = await busyIntervals(token, schedule.opens, schedule.closes);
+      return reply({ day, slots: freeStarts(schedule, google, Date.now()) });
+    }
+    const start = new Date(startMs).toISOString();
+    const end = new Date(startMs + duration).toISOString();
     const context = await admin.rpc("prepare_setter_calendar_booking", {
       p_setter_id: user.id, p_contact_id: payload.contactId, p_database_contact: payload.databaseContact,
       p_starts_at: start, p_request_id: booking ? payload.requestId : null,
@@ -111,7 +161,7 @@ Deno.serve(async request => {
     const reservation = context.data as Reservation;
     if (reservation.booked) return reply({ booked: true });
     if (reservation.busy) return booking
-      ? reply({ error: "C’è una prenotazione in corso per questo lead o questo orario. Riprova tra poco." }, 409)
+      ? reply({ available: false, error: "C’è una prenotazione in corso per questo lead o questo orario. Riprova tra poco." }, 409)
       : reply({ available: false });
     const leaseId = reservation.request_id;
     const leaseUntil = reservation.lease_until;
@@ -120,12 +170,8 @@ Deno.serve(async request => {
         await admin.from("setter_calendar_reservations").delete().eq("id", leaseId).eq("lease_until", leaseUntil);
       }
     };
-    const { data: connection } = await admin.from("google_calendar_connections").select("refresh_token")
-      .eq("user_id", reservation.owner_id!).maybeSingle();
-    if (!connection?.refresh_token) {
-      return reply({ error: "Google Calendar del titolare non è collegato." }, 503);
-    }
-    const token = await accessToken(connection.refresh_token);
+    const token = await ownerToken(reservation.owner_id!);
+    if (!token) return disconnected();
     if (!booking) {
       if (leaseId) {
         const eventId = leaseId.replaceAll("-", "");
@@ -143,6 +189,19 @@ Deno.serve(async request => {
     if (existing.ok) {
       event = await existing.json();
     } else if (existing.status === 404) {
+      if (day !== undefined) {
+        const { data, error } = await readDay(leaseId);
+        if (error || data?.owner_id !== reservation.owner_id) {
+          await release();
+          return reply({ error: error?.code === "P0001" ? error.message : calendarError }, 409);
+        }
+        const offset = startMs - Date.parse(data.opens);
+        if (offset % 900_000 !== 0 || offset < 0 || startMs + duration > Date.parse(data.closes)
+          || data.busy.some((b: Interval) => Date.parse(b.start) < startMs + duration && Date.parse(b.end) > startMs)) {
+          await release();
+          return reply({ available: false, error: occupied }, 409);
+        }
+      }
       if (!await isAvailable(token, start, end)) {
         await release();
         return reply({ available: false, error: occupied }, 409);

@@ -1,5 +1,5 @@
 import { matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
-import { canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, type SlotStatus } from "../settingDiscovery";
+import { canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
 import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDraggable, useDroppable,
   useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -46,7 +46,7 @@ async function setterCalendarRequest(body: Record<string, unknown>) {
       occupied: details?.available === false,
     });
   }
-  return data as { booked?: boolean; available?: boolean };
+  return data as { booked?: boolean; day?: string; slots?: string[] };
 }
 
 async function readSetterWorkspace(clientId: string, from: string, to: string, setterId: string | null = null) {
@@ -393,7 +393,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
-  const [slot, setSlot] = useState<{ time: string; status: SlotStatus; message?: string }>();
+  const [availability, setAvailability] = useState<{ day: string; slots: string[]; message?: string }>();
   const [check, setCheck] = useState(0);
   const [section, setSection] = useState("work");
   const [bookingNote, setBookingNote] = useState("");
@@ -404,7 +404,9 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
   const isBooking = canBook && action === "book";
   const needsCallbackTime = showCallback && (action === "answered" || action === "no_answer");
   const timeRequired = isBooking || needsCallbackTime;
-  const slotStatus = slot?.time === time ? slot.status : "checking";
+  const [day, clock] = time.split("T");
+  const currentDay = availability?.day === day ? availability : undefined;
+  const slot = currentDay?.slots.includes(clock) ? { time, status: "free" as const } : undefined;
   const timeMs = romeAppointmentTime(time);
   const validFutureTime = timeMs > Date.now();
   const readyToSave = action === "book" ? canBook && canConfirmDiscovery(lead.state, time, slot)
@@ -412,23 +414,29 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
 
   function changeBookingTime(value: string) {
     if (busy || value === time) return;
-    setTime(value); setSlot(undefined); setError(""); request.current = undefined;
+    if (value.split("T")[0] !== day) setAvailability(undefined);
+    setTime(value); setError(""); request.current = undefined;
+  }
+
+  function refreshSlots() {
+    setAvailability(undefined);
+    setCheck(value => value + 1);
   }
 
   useEffect(() => {
-    if (!isBooking || !validFutureTime) return;
+    if (!isBooking || !day) return;
     let active = true;
-    setSlot({ time, status: "checking" });
     setterCalendarRequest({
-      action: "availability", contactId: lead.lead_id, databaseContact: Boolean(lead.database_contact),
-      start: new Date(timeMs).toISOString(),
+      action: "slots", day, contactId: lead.lead_id, databaseContact: Boolean(lead.database_contact),
     }).then(result => {
-      if (active) setSlot({ time, status: result.available === true ? "free" : result.available === false ? "occupied" : "error" });
+      if (!active) return;
+      if (result.day !== day || !Array.isArray(result.slots)) throw new Error("Orari non disponibili. Riprova.");
+      setAvailability({ day, slots: result.slots });
     }).catch(reason => {
-      if (active) setSlot({ time, status: "error", message: errorMessage(reason) });
+      if (active) setAvailability({ day, slots: [], message: errorMessage(reason) });
     });
     return () => { active = false; };
-  }, [isBooking, validFutureTime, timeMs, time, lead.lead_id, lead.database_contact, check]);
+  }, [isBooking, day, lead.lead_id, lead.database_contact, check]);
 
   useEffect(() => {
     if (timeRequired && window.matchMedia("(max-width: 760px), (pointer: coarse) and (max-height: 520px)").matches) {
@@ -438,7 +446,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
 
   function choose(next: SetterAction | "") {
     if (next === action) return;
-    setAction(next); setTime(""); setSlot(undefined); setShowCallback(next === "answered"); setBookingNote(""); setSkipCall(false); setError("");
+    setAction(next); setTime(""); setAvailability(undefined); setShowCallback(next === "answered"); setBookingNote(""); setSkipCall(false); setError("");
     request.current = undefined;
   }
 
@@ -458,7 +466,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
       const scheduledAt = (isBooking || needsCallbackTime) && time ? new Date(timeMs).toISOString() : null;
       if (isBooking) {
         const result = await setterCalendarRequest({
-          action: "book", contactId: lead.lead_id, databaseContact: Boolean(lead.database_contact),
+          action: "book", day, contactId: lead.lead_id, databaseContact: Boolean(lead.database_contact),
           requestId: request.current, start: scheduledAt, note: bookingNote.trim(), recordCall: !skipCall,
         });
         if (!result.booked) throw new Error("Prenotazione da verificare. Riprova sullo stesso orario.");
@@ -470,7 +478,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
       onSaved(isBooking ? scheduledAt : null);
     } catch (reason) {
       if (isBooking && typeof reason === "object" && reason && "occupied" in reason && reason.occupied) {
-        setSlot({ time, status: "occupied" });
+        setTime(day + "T"); request.current = undefined; refreshSlots();
       }
       setError(errorMessage(reason));
     } finally {
@@ -524,22 +532,9 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
               <LeadBookingForm type="discovery" due={time} note={bookingNote} busy={busy} revealPanel
                 onDue={changeBookingTime} onNote={setBookingNote} noteLimit={3000}
                 canConfirm={readyToSave && !locked} onCancel={() => choose("")} onConfirm={() => void submit()}
-                status={<>
-                  <div className="setter-calendar-status">
-                    <p role="status" className={slotStatus === "free" && validFutureTime ? "setter-note-status" : "muted"}>
-                      {!validFutureTime ? (time.length === 16 ? "Scegli una data e un’ora future valide per Roma." : "Scegli giorno e ora per verificare la disponibilità. Orario di Roma.")
-                        : slotStatus === "checking" ? "Verifica disponibilità su Google Calendar…"
-                        : slotStatus === "free" ? "Orario libero nel calendario di Ettore. Conferma per prenotare."
-                        : slotStatus === "occupied" ? "Orario occupato. Scegli un altro orario."
-                        : slot?.message || "Disponibilità non verificata. Riprova per continuare."}
-                    </p>
-                    {validFutureTime && (slotStatus === "error" || slotStatus === "occupied") &&
-                      <button type="button" className="btn small" disabled={busy} onClick={() => {
-                        setSlot({ time, status: "checking" }); setError(""); setCheck(value => value + 1);
-                      }}>Verifica di nuovo</button>}
-                  </div>
-                  {error && <p className="notice err" role="alert">{error}</p>}
-                </>}>
+                timeChoices={<DiscoveryTimes day={day} clock={clock} availability={currentDay} busy={busy}
+                  onTime={changeBookingTime} onRefresh={() => {setError(""); refreshSlots();}} />}
+                status={error && <p className="notice err" role="alert">{error}</p>}>
                 <label className="setter-callback-option"><input type="checkbox" checked={skipCall} disabled={busy}
                   onChange={event => setSkipCall(event.target.checked)} /> Chiamata già registrata o appuntamento via messaggio</label>
               </LeadBookingForm>
@@ -586,5 +581,42 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
         {!admin && <div className="setter-tools"><SetterInstructions small /></div>}
       </div>
     </div>
+  </div>;
+}
+
+function DiscoveryTimes({ day, clock, availability, busy, onTime, onRefresh }: {
+  day: string; clock?: string; availability?: { slots: string[]; message?: string }; busy: boolean;
+  onTime: (value: string) => void; onRefresh: () => void;
+}) {
+  const starts = availability?.slots.filter(label => romeAppointmentTime(day + "T" + label) > Date.now());
+  const selected = clock && starts?.includes(clock);
+  return <div className="discovery-times">
+    <div className="discovery-days">
+      {quickDays(romeToday()).map(item => <button key={item.date} type="button" disabled={busy}
+        aria-pressed={day === item.date} onClick={() => onTime(item.date + "T")}>{item.label}</button>)}
+    </div>
+    {!day ? <p>Scegli il giorno per vedere gli orari liberi di Ettore.</p>
+      : !availability ? <p role="status">Cerco gli orari liberi nel calendario di Ettore…</p>
+      : selected ? <div className="discovery-selection" role="status">
+          <div><strong>{clock} – {romeStamp(new Date(romeAppointmentTime(day + "T" + clock) + 1800000)).slice(-5)}</strong>
+            <small>Ora di Roma · con Ettore</small></div>
+          <button type="button" disabled={busy} onClick={() => onTime(day + "T")}>Cambia ora</button>
+        </div>
+      : <>
+        <div className="discovery-times-header"><b>Orari liberi · Roma</b>
+          <button type="button" disabled={busy} onClick={onRefresh}>Aggiorna</button>
+        </div>
+        {availability.message ? <p role="alert">{availability.message}</p>
+          : !starts?.length ? <p role="status">Nessun orario libero dalle 08:00 alle 20:00. Scegli un altro giorno.</p>
+          : [["Mattina", "08:00", "12:00"], ["Pomeriggio", "12:00", "18:00"], ["Sera", "18:00", "20:00"]].map(([label, from, to]) => {
+              const times = starts.filter(t => t >= from && t < to);
+              return times.length > 0 && <div key={from} role="group" aria-label={label}>
+                <small>{label}</small>
+                <div className="discovery-grid">
+                  {times.map(t => <button type="button" key={t} disabled={busy} onClick={() => onTime(day + "T" + t)}>{t}</button>)}
+                </div>
+              </div>;
+            })}
+      </>}
   </div>;
 }

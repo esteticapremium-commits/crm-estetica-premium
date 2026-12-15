@@ -10,11 +10,12 @@ const monthLabel = new Intl.DateTimeFormat("it-IT", { month: "long", year: "nume
 const dayLabel = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const monthStart = (day: string) => new Date(`${day.slice(0, 7)}-01T12:00:00Z`);
 
-export default function LeadDateTimePicker({ value, onChange, disabled, revealPanel = false }: {
+export default function LeadDateTimePicker({ value, onChange, disabled, revealPanel = false, dateOnly = false }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
   revealPanel?: boolean;
+  dateOnly?: boolean;
 }) {
   const [date, savedTime = ""] = value.split("T");
   const [timeWithoutDate, setTimeWithoutDate] = useState("");
@@ -55,7 +56,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
   const offset = (month.getUTCDay() + 6) % 7;
 
   function selectDate(nextDate: string) {
-    onChange(`${nextDate}T${time}`);
+    onChange(`${nextDate}T${dateOnly ? "" : time}`);
     setTimeWithoutDate("");
     closePanel();
   }
@@ -74,7 +75,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
       closePanel();
     }
   }}>
-    <div className="lead-date-time-fields">
+    <div className="lead-date-time-fields" style={dateOnly ? { gridTemplateColumns: "1fr" } : undefined}>
       <div className="field">
         <label htmlFor={`${pickerId}-date`}>Data</label>
         <button ref={dateButton} id={`${pickerId}-date`} type="button" disabled={disabled}
@@ -88,7 +89,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
           <span aria-hidden="true">{panel === "date" ? "▴" : "▾"}</span>
         </button>
       </div>
-      <div className="field">
+      {!dateOnly && <div className="field">
         <label htmlFor={`${pickerId}-time`}>Ora</label>
         <button ref={timeButton} id={`${pickerId}-time`} type="button" disabled={disabled}
           className="lead-date-trigger" aria-expanded={panel === "time"} aria-controls={`${pickerId}-clock`}
@@ -101,7 +102,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
           {time || "Scegli l’ora"}
           <span aria-hidden="true">{panel === "time" ? "▴" : "▾"}</span>
         </button>
-      </div>
+      </div>}
     </div>
     <div ref={calendarPanel} id={`${pickerId}-month`} hidden={panel !== "date"} className="lead-date-panel lead-date-month" role="group" aria-label="Calendario della prenotazione">
       <div className="lead-date-month-header">
@@ -115,7 +116,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
         {Array.from({ length: days }, (_, index) => {
           const day = index + 1;
           const iso = new Date(Date.UTC(year, monthIndex, day, 12)).toISOString().slice(0, 10);
-          return <button key={iso} type="button" disabled={disabled} aria-pressed={iso === date}
+          return <button key={iso} type="button" disabled={disabled || (dateOnly && iso < today)} aria-pressed={iso === date}
             aria-current={iso === today ? "date" : undefined} aria-label={dayLabel.format(new Date(`${iso}T12:00:00Z`))}
             onClick={() => selectDate(iso)}>{day}</button>;
         })}
@@ -125,7 +126,7 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
         {date && <button type="button" disabled={disabled} onClick={() => { onChange(""); closePanel(); }}>Cancella data e ora</button>}
       </div>
     </div>
-    <div ref={clockPanel} id={`${pickerId}-clock`} hidden={panel !== "time"} className="lead-date-panel lead-time-panel" role="group" aria-label="Selettore dell’ora">
+    {!dateOnly && <div ref={clockPanel} id={`${pickerId}-clock`} hidden={panel !== "time"} className="lead-date-panel lead-time-panel" role="group" aria-label="Selettore dell’ora">
       <div className="lead-time-header">
         {selectedHour !== null && <button type="button" disabled={disabled} onClick={() => {
           setSelectedHour(null);
@@ -157,6 +158,6 @@ export default function LeadDateTimePicker({ value, onChange, disabled, revealPa
           closePanel();
         }}>Cancella ora</button>
       </div>}
-    </div>
+    </div>}
   </div>;
 }

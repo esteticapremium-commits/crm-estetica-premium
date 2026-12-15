@@ -133,3 +133,20 @@
   .theme-premium.platform-shell .setter-page .board { scroll-snap-type:x mandatory; }
   .theme-premium.platform-shell .setter-page .setter-card-book { min-height:40px; }
 }
+
+.setter-page .discovery-times { display:grid; gap:10px; font-size:13px; margin:8px 0; }
+.setter-page .discovery-times p { margin:2px 0; }
+.setter-page .discovery-times small { display:block; font-size:12px; color:var(--ep-muted); }
+.setter-page .discovery-days, .setter-page .discovery-grid { display:grid; gap:6px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.setter-page .discovery-times button {
+  min-height:40px; padding:4px; background:var(--ep-surface); border:1px solid var(--ep-border);
+  border-radius:10px; font:inherit; font-weight:600; color:var(--ep-brand); cursor:pointer;
+}
+.setter-page .discovery-days button { font-size:12px; }
+.setter-page .discovery-grid { margin-top:5px; grid-template-columns:repeat(auto-fit,minmax(58px,1fr)); }
+.setter-page .discovery-grid button { min-height:44px; font-variant-numeric:tabular-nums; background:#eff9f3; color:#186343; border-color:#c0e0cb; }
+.setter-page .discovery-times button[aria-pressed=true], .setter-page .discovery-times button:hover:enabled { color:white; background:var(--ep-brand); }
+.setter-page .discovery-times-header, .setter-page .discovery-selection { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.setter-page .discovery-selection { border-radius:12px; padding:10px; color:#186343; background:#eff9f3; }
+.setter-page .discovery-selection strong { font-size:16px; }
+.setter-page .discovery-times-header button, .setter-page .discovery-selection button { font-size:12px; padding-inline:9px; }
