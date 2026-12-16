@@ -7,7 +7,7 @@
 // lead_activities non possono più divergere.
 import { supabase } from "./supabaseClient";
 import { withTimeout } from "./async";
-import { confirmOnPrimaryOwnerCalendar, confirmOwnerCalendarAttendance, createGoogleCalendarEvent, deleteGoogleCalendarEvent, ensureGoogleCalendarConnection, refreshGoogleCalendarConnection, removeStaleCrmCalendarEvent, updateGoogleCalendarEvent } from "./calendarGoogle";
+import { moveGoogleSaleEvent, confirmOnPrimaryOwnerCalendar, confirmOwnerCalendarAttendance, createGoogleCalendarEvent, deleteGoogleCalendarEvent, ensureGoogleCalendarConnection, refreshGoogleCalendarConnection, removeStaleCrmCalendarEvent, updateGoogleCalendarEvent } from "./calendarGoogle";
 import { OWNER_CALENDAR_ID } from "./calendarGoogle";
 import type { Lead, SalesTask } from "./types";
 
@@ -221,6 +221,10 @@ export async function retryAppointmentSync(task: SalesTask): Promise<Appointment
     try {
       const startsAt = new Date(task.due_at);
       const minutes = task.confirmation_for ? CONFIRMATION_MINUTES : plannedDuration(task.appointment_type, task.duration_minutes);
+      if (task.imported_google_key) {
+        await moveGoogleSaleEvent(task.google_event_id, null, task.due_at, task.imported_google_key);
+        return { ok: true, taskId: task.id };
+      }
       await updateGoogleCalendarEvent(task.google_event_id, {
         title: task.title, start: startsAt.toISOString(), end: googleAppointmentEnd(startsAt, task.appointment_type, minutes),
         description: task.description ?? undefined,
@@ -304,7 +308,7 @@ export async function updateAppointment(task: SalesTask, changes: { subject: str
   const type = (task.appointment_type as AppointmentType | null) || null;
   const title = type ? appointmentTitle(type, changes.subject) : task.confirmation_for
     ? `${appointmentSubject({ title: changes.subject })} — ${CONFIRMATION_LABEL}` : changes.subject.trim();
-  const minutes = task.confirmation_for ? CONFIRMATION_MINUTES : plannedDuration(type, changes.durationMinutes ?? task.duration_minutes);
+  const minutes = task.imported_google_key && task.duration_minutes ? task.duration_minutes : task.confirmation_for ? CONFIRMATION_MINUTES : plannedDuration(type, changes.durationMinutes ?? task.duration_minutes);
   const updated = await supabase.rpc(reopenSetting ? "reopen_and_reschedule_setting" : "reschedule_crm_appointment", {
     p_task_id: task.id, p_expected_updated_at: task.updated_at,
     p_title: title, p_starts_at: changes.startsAt.toISOString(),
@@ -318,6 +322,14 @@ export async function updateAppointment(task: SalesTask, changes: { subject: str
       await manageOwnerDiscoveryCalendar(task, "sync");
     } catch (reason) {
       googleWarning = `Appuntamento spostato nel CRM. ${reason instanceof Error ? reason.message : "Google Calendar di Ettore da sincronizzare."}`;
+    }
+  } else if (task.google_event_id && task.imported_google_key) {
+    if (Date.parse(task.due_at) !== changes.startsAt.getTime()) {
+      try {
+        await moveGoogleSaleEvent(task.google_event_id, task.due_at, changes.startsAt.toISOString(), task.imported_google_key);
+      } catch {
+        googleWarning = "Appuntamento spostato nel CRM. Verifica l’orario su Google e sincronizza dal calendario CRM.";
+      }
     }
   } else if (task.google_event_id) {
     try {

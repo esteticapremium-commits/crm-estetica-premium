@@ -5,7 +5,7 @@ import { CLOSING_WON_LABEL, createAppointment } from './appointments';
 import { calendarLeadMatches } from './calendarLayout';
 import { supabase } from './supabaseClient';
 import { withTimeout } from './async';
-import { listGoogleCalendarEvents, type GoogleEvent } from './calendarGoogle';
+import { moveGoogleSaleEvent, listGoogleCalendarEvents, type GoogleEvent } from './calendarGoogle';
 import type { Lead } from './types';
 import { googleOutcomesBeforeStart, googleSaleKey, persistChoice, saleDetails, undatedReason, undatedLabels, type CalendarChoice, saleOutcomes, validateGoogleSale, type GoogleSale, type GoogleSaleOutcome } from './googleSales';
 import './googleSales.css';
@@ -22,8 +22,9 @@ type ClosingChoice = {
   google_event_id?: string;
   booked_at?: string | null;
 };
-export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, leads, admin, onClose, onSaved }: {
+export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, leads, admin, onClose, onSaved, fixedLead, onImported }: {
   clientId: string; bookingLeadId?: string; event?: GoogleEvent; sale?: GoogleSale; leads: Lead[]; admin: boolean;
+  fixedLead?: boolean; onImported?: (warning?: string) => void;
   onClose: () => void; onSaved: (warning: string | undefined, saved: GoogleSale) => void;
 }) {
   const fields = useMemo(() => bookingFields(event), [event]);
@@ -46,6 +47,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
   const [closingReference, setClosingReference] = useState(sale?.outcome === 'closing_booked' ? sale.closing_reference || '' : '');
   const [closingMode, setClosingMode] = useState<'new' | 'existing'>(sale?.closing_reference ? 'existing' : 'new');
   const [closingTime, setClosingTime] = useState('');
+  const importId = useRef('');
   const bookingId = useRef('');
   const bookedClosing = useRef<{ reference: string; warning?: string } | null>(null);
   const [closingChoices, setClosingChoices] = useState<ClosingChoice[]>([]);
@@ -102,7 +104,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
       const payload = {
         google_key: sale?.google_key || googleSaleKey(event!), google_event_id: sale?.google_event_id || event!.id,
         title: sale?.title || event?.summary || contact, contact_name: contact.trim(),
-        starts_at: iso(startsAt) || '', booked_at: sale ? sale.booked_at : event?.originalStartTime ? null : event?.created || null,
+        starts_at: !sale && event?.start?.dateTime && localStamp(event.start.dateTime) === startsAt ? event.start.dateTime : iso(startsAt) || '', booked_at: sale ? sale.booked_at : event?.originalStartTime ? null : event?.created || null,
         proposal_made: outcome === 'won' || (['lost','follow_up'].includes(outcome) && proposal), lead_id: leadId || null, appointment_type: type, revenue_type: revenueType, ...persistChoice(outcome, note),
         qualified: outcome === 'closing_booked' ? true : type === 'discovery' && ['won','lost','follow_up'].includes(outcome) && qualified !== '' ? qualified === 'true' : null,
         next_action_at: ['follow_up', 'rescheduled'].includes(outcome) ? iso(next) : null,
@@ -126,6 +128,31 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
         return setError('Seleziona la Closing già in calendario.');
       }
       lock.current = true; setBusy(true); setError('');
+      const move = outcome === 'rescheduled' && leadId && type !== 'follow_up' && payload.next_action_at;
+      const visit = move ? { ...payload, starts_at: move, next_action_at: null, outcome: 'pending' } : payload;
+      async function syncMove() {
+        if (!move) return;
+        try {
+          await moveGoogleSaleEvent(payload.google_event_id, sale?.starts_at || event?.start?.dateTime || payload.starts_at, move, payload.google_key);
+        } catch {
+          return 'Nuovo orario salvato nel CRM. Verifica la sincronizzazione con Google Calendar.';
+        }
+      }
+      if (onImported && !sale && event?.start?.dateTime && leadId && type !== 'follow_up' &&
+          revenueType === 'new' && ['pending','no_show'].includes(visit.outcome)) {
+        importId.current ||= crypto.randomUUID();
+        const minutes = Math.round((Date.parse(event.end?.dateTime || '') - Date.parse(event.start.dateTime)) / 60000);
+        const imported = await withTimeout(supabase.rpc('import_google_appointment', {
+          p_id: importId.current, p_client_id: clientId, p_sale: { ...visit, original_starts_at: event.start.dateTime }, p_minutes: minutes > 0 ? minutes : type === 'demo' ? 60 : 30,
+        }));
+        if (imported.error) throw new Error(imported.error.message);
+        // A matched Calendly activity already accounts for the booking.
+        if (imported.data !== null) {
+          if (imported.data !== importId.current) throw new Error('Conversione non confermata. Ricarica il calendario.');
+          onImported(await syncMove());
+          return;
+        }
+      }
       if (newClosing) {
         if (leadId && !selectedLead) throw new Error('Il lead collegato non è accessibile.');
         if (!bookedClosing.current) {
@@ -143,7 +170,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
         }
         closing = { reference: bookedClosing.current.reference };
       }
-      const args = {p_client_id: clientId, p_sale: payload, p_expected_version: sale?.version || 0};
+      const args = {p_client_id: clientId, p_sale: visit, p_expected_version: sale?.version || 0};
       const request = outcome === 'closing_booked'
         ? supabase.rpc('save_google_discovery_with_closing', {...args, p_closing: closing})
         : supabase.rpc('save_google_sale', args);
@@ -151,7 +178,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
       if (result.error) throw new Error(result.error.message);
       const saved = Array.isArray(result.data) ? result.data[0] : result.data;
       if (!saved?.id) throw new Error('Il server non ha confermato il salvataggio.');
-      onSaved(newClosing ? bookedClosing.current?.warning : undefined, saved);
+      onSaved(newClosing ? bookedClosing.current?.warning : await syncMove(), saved);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Salvataggio non riuscito.';
       setError(bookedClosing.current
@@ -184,11 +211,13 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
           </div>
 
           {sale && event?.start?.dateTime && localStamp(event.start.dateTime) !== startsAt && <p className="notice">La data su Google è cambiata. <button type="button" className="btn small" onClick={() => setStartsAt(localStamp(event.start?.dateTime))}>Usa il nuovo orario Google</button></p>}
+          {leadId && type !== 'follow_up' && outcome === 'pending' && <small>Potrai spostare l’appuntamento e registrare l’esito anche dalla scheda del lead.</small>}
           <label>Com’è andata?<select disabled={!!bookedClosing.current} value={outcome} onChange={e => setOutcome(e.target.value as typeof outcome)}>
             {type === 'discovery' && <option value="closing_booked" disabled={beforeStart}>Demo prenotata</option>}
             {Object.entries(undatedLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
-            {Object.entries(saleOutcomes).filter(([key]) => key !== 'closing_booked').map(([key, label]) => <option key={key} value={key} disabled={beforeStart && (key === 'no_show' || !googleOutcomesBeforeStart.includes(key as GoogleSaleOutcome))}>{key === 'rescheduled' ? 'Rimandato · nuova data' : key === 'no_show' ? 'No-show · non presentato' : type === 'demo' && key === 'won' ? CLOSING_WON_LABEL : label}</option>)}
+            {Object.entries(saleOutcomes).filter(([key]) => key !== 'closing_booked' && !(sale?.outcome === 'no_show' && leadId && key === 'rescheduled')).map(([key, label]) => <option key={key} value={key} disabled={beforeStart && (key === 'no_show' || !googleOutcomesBeforeStart.includes(key as GoogleSaleOutcome))}>{key === 'rescheduled' ? 'Rimandato · nuova data' : key === 'no_show' ? 'No-show · non presentato' : type === 'demo' && key === 'won' ? CLOSING_WON_LABEL : label}</option>)}
           </select></label>
+          {sale?.outcome === 'no_show' && leadId && type !== 'follow_up' && <small>Per fissare il prossimo tentativo conservando il no-show, chiudi e scegli «Riprenota» nella scheda del lead.</small>}
           {outcome === 'postponed' && <small>Puoi salvare senza un orario. Quando lo conosci, scegli «Rimandato · nuova data».</small>}
           {outcome === 'closing_booked' && <>
             <label>Closing<select value={closingMode} disabled={!!bookedClosing.current} onChange={e => setClosingMode(e.target.value as typeof closingMode)}>
@@ -221,7 +250,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
           </>}
           {['follow_up','lost'].includes(outcome) && <label>Offerta presentata<select value={String(proposal)} onChange={e => setProposal(e.target.value === 'true')}><option value="false">No</option><option value="true">Sì</option></select></label>}
           {type === 'discovery' && ['won','lost','follow_up'].includes(outcome) && <label>Contatto in target<select required value={qualified} onChange={e => setQualified(e.target.value)}><option value="">Seleziona</option><option value="true">Sì</option><option value="false">No</option></select></label>}
-          {['follow_up','rescheduled'].includes(outcome) && <label>Prossimo passo · data e ora<input type="datetime-local" required value={next} onChange={e => setNext(e.target.value)} /><small>Comparirà nella home alla scadenza. Per spostare o creare l’evento usa Google Calendar.</small></label>}
+          {['follow_up','rescheduled'].includes(outcome) && <label>Prossimo passo · data e ora<input type="datetime-local" required value={next} onChange={e => setNext(e.target.value)} /><small>{outcome === 'rescheduled' && leadId && type !== 'follow_up' ? 'Sposta lo stesso appuntamento nel CRM e su Google.' : 'Comparirà nella home alla scadenza.'}</small></label>}
           {outcome === 'won' && <>
             <div className="google-sale-grid">
             <label>Valore del contratto (€)<input type="number" min="0.01" max="9999999999.99" step="0.01" required value={value} onChange={e => setValue(e.target.value)} /></label>
@@ -231,7 +260,7 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
             {Number(cash) > 0 && <label>Data effettiva dell’incasso<input type="datetime-local" required disabled={!admin} value={cashAt} onChange={e => setCashAt(e.target.value)} /></label>}
             <small>Per evitare doppioni, inserisci qui solo il pagamento che stai registrando da questo evento.</small>
           </>}
-          <div className="google-sale-lead-picker">
+          {fixedLead ? <strong>{selectedLead?.name}</strong> : <div className="google-sale-lead-picker">
             {!leadId && suggestion && !leadSearch.trim() && <div className="calendar-linked-lead">
               <span>Possibile corrispondenza<br /><strong>{suggestion.name || suggestion.email || suggestion.phone}</strong>
                 {suggestion.phone && <small> · {suggestion.phone}</small>}</span>
@@ -240,9 +269,9 @@ export default function GoogleSaleModal({ clientId, bookingLeadId, event, sale, 
             <label>Lead collegato · facoltativo<input type="search" placeholder="Cerca per nome, telefono o email" value={leadSearch} onChange={e => setLeadSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} /></label>
             <div className="google-sale-selected-lead">{leadId ? <><span><b>{selectedLead?.name || 'Lead collegato'}</b>{selectedLead?.phone && <small>{selectedLead.phone}</small>}</span><button type="button" className="btn small" onClick={() => setLeadId('')}>Rimuovi collegamento</button></> : <small>Senza un lead collegato, salvi la call solo nel registro vendite.</small>}</div>
             {leadSearch.trim() && <><small role="status">{matchingLeads.length ? `${matchingLeads.length} risultati${matchingLeads.length > 50 ? ' · primi 50, precisa la ricerca' : ''}` : 'Nessun lead trovato tra quelli accessibili.'}</small><div className="google-sale-lead-results">{matchingLeads.slice(0, 50).map(lead => <button type="button" key={lead.id} aria-pressed={lead.id === leadId} onClick={() => { setLeadId(lead.id); setLeadSearch(''); }}><b>{lead.name || 'Senza nome'}</b><small>{[lead.phone, lead.email].filter(Boolean).join(' · ')}</small></button>)}</div></>}
-          </div>
+          </div>}
           <details className="calendar-form-options"><summary>Data, ora e nota</summary>
-          <label>Data e ora della call<input type="datetime-local" required value={startsAt} onChange={e => setStartsAt(e.target.value)} /></label>
+          <label>Data e ora della call<input type="datetime-local" required readOnly={!!leadId && type !== "follow_up"} value={startsAt} onChange={e => setStartsAt(e.target.value)} /></label>
           <label>Nota {outcome === 'lost' ? '/ motivo' : '/ prossimo passo'}<textarea rows={3} maxLength={5000} value={note} onChange={e => setNote(e.target.value)} /></label>
                   </details>
         </fieldset>

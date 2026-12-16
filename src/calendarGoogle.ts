@@ -194,3 +194,23 @@ export async function googleFreeBusy(from: Date, to: Date, calendarId = "primary
   const result = await googleFetch("/freeBusy", { method: "POST", body: JSON.stringify({ timeMin: from.toISOString(), timeMax: to.toISOString(), timeZone: "Europe/Rome", items: [{ id: calendarId }] }) });
   return result.calendars?.[calendarId]?.busy || [];
 }
+
+// Move the original instance only. Preserve the invitation, guests, Meet link and private description.
+export async function moveGoogleSaleEvent(id: string, previous: string | null, next: string, expectedKey: string) {
+  const path = "/calendars/primary/events/" + encodeURIComponent(id);
+  const event = await googleFetch(path);
+  const start = Date.parse(event.start?.dateTime), end = Date.parse(event.end?.dateTime);
+  const occurrence = event.originalStartTime?.dateTime || event.originalStartTime?.date || "";
+  const key = (event.iCalUID || event.id) + "|" + occurrence;
+  if (event.id !== id || event.status === "cancelled" || !event.etag || !(end > start) ||
+      (expectedKey !== key && expectedKey !== id && expectedKey !== id + "|")) throw new Error("Evento Google non verificabile.");
+  if (start === Date.parse(next)) return;
+  if (previous && start !== Date.parse(previous)) throw new Error("La data su Google è cambiata. Verifica l’appuntamento prima di spostarlo.");
+  await googleFetch(path, {
+    method: "PATCH", headers: { "If-Match": event.etag },
+    body: JSON.stringify({
+      start: { dateTime: next, timeZone: "Europe/Rome" },
+      end: { dateTime: new Date(Date.parse(next) + (end - start)).toISOString(), timeZone: "Europe/Rome" },
+    }),
+  });
+}

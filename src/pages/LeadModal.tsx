@@ -1,3 +1,8 @@
+import GoogleSaleModal from "../GoogleSaleModal";
+import { appointmentRows } from "../leadAppointments";
+import { moveGoogleAppointment } from "../googleAppointmentEdit";
+import { saleDetails, type GoogleSale } from "../googleSales";
+import "../calendar-appointments.css";
 import { findDeposit, transferDeposit } from "../depositTransfer";
 import { useHiddenPipeline } from "../pipelineVisibility";
 import SalesSetterHandoff from "./SalesSetterHandoff";
@@ -266,6 +271,10 @@ export default function LeadModal({
   const [activitySaved, setActivitySaved] = useState("");
   const [activityHistory, setActivityHistory] = useState<LeadActivity[]>([]);
   const [appointments, setAppointments] = useState<SalesTask[]>([]);
+  const [googleAppointments, setGoogleAppointments] = useState<GoogleSale[]>([]);
+  const [editingSale, setEditingSale] = useState<GoogleSale | null>(null);
+  const [movingSale, setMovingSale] = useState<{sale: GoogleSale; due: string; note: string} | null>(null);
+  const [showAllVisits, setShowAllVisits] = useState(false);
   const [appointmentsReady, setAppointmentsReady] = useState(false);
   const currentStageName = stages.find((stage) => stage.id === stageId)?.name ?? null;
   const notInTargetStage = stages.find((stage) => stage.pipeline_id === lead?.pipeline_id && stage.name.trim().toLowerCase() === "non in target");
@@ -310,7 +319,7 @@ export default function LeadModal({
   function leaveLead(action: () => void) {
     if (busy || leadSaveLock.current || revenueLock.current || planLock.current || commercialActionLock.current) return;
     const dataChanged = lead && (name !== (lead.name || "") || phone !== (lead.phone || "") || email !== (lead.email || "") || source !== (lead.source ?? "Instantly") || assigned !== (lead.assigned_to || "") || value !== String(lead.value ?? 0) || stageId !== persistedStage.current || selectedPipelineId !== originalPipelineId || nextAction !== persistedNextAction.current || closingDate !== (lead.closing_date || "") || lostReason !== (lead.lost_reason || "") || tags !== (lead.tags || ""));
-    if ((isNew && (name.trim() || phone.trim() || email.trim())) || dataChanged || quickNote.trim() || commercialNote.trim() || planDue || planTitle.trim() || planNote.trim() || revenueAmount || ctForm || appointmentDraft || booking) { setPendingLeave(() => action); return; }
+    if ((isNew && (name.trim() || phone.trim() || email.trim())) || dataChanged || quickNote.trim() || commercialNote.trim() || planDue || planTitle.trim() || planNote.trim() || revenueAmount || ctForm || appointmentDraft || booking || movingSale) { setPendingLeave(() => action); return; }
     action();
   }
   function closeLead() { leaveLead(onClose); }
@@ -387,7 +396,14 @@ export default function LeadModal({
   async function reloadAppointments() {
     if (!lead) return;
     try {
-      setAppointments(await leadAppointments(lead.client_id, lead.id));
+      const [tasks, sales] = await Promise.all([
+        leadAppointments(lead.client_id, lead.id),
+        withTimeout(supabase.from("google_sales_appointments").select("*").eq("client_id", lead.client_id)
+          .eq("lead_id", lead.id).order("starts_at", { ascending: false }).limit(500)),
+      ]);
+      if (sales.error) throw sales.error;
+      setAppointments(tasks);
+      setGoogleAppointments(sales.data ?? []);
       setAppointmentsReady(true);
     } catch {
       setAppointmentsReady(false);
@@ -407,20 +423,43 @@ export default function LeadModal({
   const planAudienceAllowsProspect = defaultAudience(currentStageName) === "lead";
   const pendingSetting = activeAppointments.find(task => task.appointment_type === "setting");
   const settingDue = pendingSetting && awaitingOutcome(pendingSetting);
-  const hasDiscovery = activeAppointments.some(task => task.appointment_type === "discovery");
-  const hasClosing = activeAppointments.some(task => task.appointment_type === "demo");
+  const { active: visits, history: past } = appointmentRows(appointments, googleAppointments);
+  const visitBusy = busy || !!appointmentDraft || !!booking || !!movingSale || !appointmentsReady;
+  const hasDiscovery = visits.some(v => v.type === "discovery");
+  const hasClosing = visits.some(v => v.type === "demo");
   const recallStage = stages.find(stage => stage.pipeline_id === lead?.pipeline_id && stage.name.trim().toUpperCase() === "RECALL");
   const canRecallAfterAnswer = !!recallStage && contactType !== "client" &&
     !["CLOSED", "LOST", "NON IN TARGET"].includes(currentStageName?.trim().toUpperCase() ?? "") &&
     !hasDiscovery && !hasClosing;
   const answeredRecall = recallDraft?.outcome === "answered";
   const recallDateComplete = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(recallDraft?.due || "");
-  const appointmentAttempts = new Map<string, number>();
-  const attemptsByType = { setting: 0, discovery: 0, demo: 0 };
-  [...appointments].sort((a, b) => a.created_at.localeCompare(b.created_at)).forEach((task) => {
-    const type = task.appointment_type;
-    if (type) appointmentAttempts.set(task.id, ++attemptsByType[type]);
-  });
+  const appointmentAttempts = new Map([...visits, ...past].map(v => [v.id, v.attempt]));
+
+  async function saveGoogleMove() {
+    if (!movingSale || busy || commercialActionLock.current) return;
+    commercialActionLock.current = true;
+    setBusy(true);
+    try {
+      const result = await moveGoogleAppointment(movingSale.sale, new Date(movingSale.due), movingSale.note);
+      if (!result.ok) {
+        setAppointmentFeedback({ text: result.error || "Modifica non salvata.", warning: true });
+        return;
+      }
+      if (movingSale.sale.revenue_type === "new" && movingSale.sale.appointment_type !== "follow_up") {
+        persistedNextAction.current = romeDay(new Date(movingSale.due));
+        setNextAction(persistedNextAction.current);
+      }
+      setMovingSale(null);
+      setAppointmentFeedback({ text: result.warning || "Appuntamento aggiornato", warning: !!result.warning });
+      await Promise.all([reloadAppointments(), reloadActivityHistory()]);
+      onUpdated?.();
+    } catch (reason) {
+      setAppointmentFeedback({ text: reason instanceof Error ? reason.message : "Modifica non salvata.", warning: true });
+    } finally {
+      commercialActionLock.current = false;
+      setBusy(false);
+    }
+  }
 
   function openAppointmentDraft(task: SalesTask, mode: AppointmentDraft["mode"]) {
     setRecallDraft(null);
@@ -1224,7 +1263,8 @@ export default function LeadModal({
   </div>;
 
   return (
-    <div className="overlay lead-drawer-overlay" onClick={closeLead}>
+    <>
+    <div className="overlay lead-drawer-overlay" hidden={!!editingSale} style={editingSale ? {display:"none"} : undefined} onClick={closeLead}>
       <div className="modal lead-drawer" role="dialog" aria-modal="true" aria-label={isNew ? "Nuovo lead" : name || "Scheda lead"} style={{width:`min(${drawerWidth}px, 96vw)`}} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-resize" role="separator" tabIndex={0} aria-label="Larghezza scheda lead" aria-orientation="vertical" aria-valuemin={520} aria-valuemax={1000} aria-valuenow={drawerWidth} onKeyDown={e => { if (["ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); setDrawerWidth(w => Math.max(520, Math.min(1000, w + (e.key === "ArrowLeft" ? 40 : -40)))); } }} onPointerDown={e => { resizeStart.current = {x:e.clientX,width:drawerWidth}; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={e => { if (resizeStart.current) setDrawerWidth(Math.max(520, Math.min(1000, resizeStart.current.width + resizeStart.current.x - e.clientX))); }} onPointerUp={() => { resizeStart.current = null; }} onPointerCancel={() => { resizeStart.current = null; }} />
         <header>
@@ -1252,32 +1292,49 @@ export default function LeadModal({
               {appointmentFeedback && <p role="status" className={appointmentFeedback.warning ? "notice warn" : "commercial-saved"}>{appointmentFeedback.text}</p>}
               {!appointmentsReady && !appointmentFeedback && <p>Caricamento appuntamenti…</p>}
               {!appointmentsReady && appointmentFeedback?.warning && <button type="button" className="btn small" onClick={() => { setAppointmentFeedback(null); void reloadAppointments(); }}>Riprova</button>}
-              {appointmentsReady && activeAppointments.length === 0 && <p>Nessun appuntamento da svolgere.</p>}
-              {activeAppointments.map((task) => (
-                <div className="lead-appointment-overview-row" key={task.id}>
-                  <span><strong>{APPOINTMENT_SHORT_LABELS[task.appointment_type ?? "discovery"]}{(appointmentAttempts.get(task.id) || 0) > 1 ? ` · ${appointmentAttempts.get(task.id)}ª prenotazione` : ""}</strong><small>{appointmentStamp(task.due_at)} · {task.appointment_host || task.assigned_to}</small></span>
+              {appointmentsReady && !visits.length && !past.length && <p>Nessun appuntamento da svolgere.</p>}
+              {visits.map(({ row, id, type, at, host, attempt }) => (
+                <div className="lead-appointment-overview-row" key={id}>
+                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]}{attempt > 1 ? ` · ${attempt}ª prenotazione` : ""}</strong><small>{appointmentStamp(at)} · {host}</small></span>
                   <div className="lead-appointment-actions">
-                    <button type="button" className="btn small" disabled={busy || !!appointmentDraft || !!booking} onClick={() => openAppointmentDraft(task, "edit")}>Sposta</button>
-                    {Date.parse(task.due_at) <= Date.now()
-                      ? <button type="button" className="btn small primary" disabled={busy || !!appointmentDraft || !!booking} onClick={() => openAppointmentDraft(task, "outcome")}>Registra esito</button>
+                    <button type="button" className="btn small" disabled={visitBusy} onClick={() => {
+                      if (row.source === "crm") return openAppointmentDraft(row.task, "edit");
+                      setAppointmentFeedback(null);
+                      setMovingSale({ sale: row.sale, due: localDateTime(new Date(at)), note: saleDetails(row.sale) });
+                    }}>Sposta</button>
+                    {Date.parse(at) <= Date.now() || row.source === "google"
+                      ? <button type="button" className="btn small primary" disabled={visitBusy} onClick={() => row.source === "crm" ? openAppointmentDraft(row.task, "outcome") : setEditingSale(row.sale)}>Registra esito</button>
                       : <em>Da svolgere</em>}
                   </div>
                 </div>
               ))}
-              {appointments.filter((task) => isAppointmentClosed(task)).slice(0, 2).map((task) => {
-                const outcome = activityHistory.find((activity) => activityTaskId(activity) === task.id && (["setting_call", "discovery_call", "demo_call"].includes(activity.event_type || "")));
-                const recordedOutcome = task.appointment_outcome || outcome?.outcome;
-                const label = task.appointment_type === "setting" && recordedOutcome === "no_answer"
-                  ? "Non risponde" : recordedOutcome ? appointmentOutcomeLabel[recordedOutcome as AppointmentOutcome] : null;
-                return <div className="lead-appointment-overview-row past" key={task.id}>
-                  <span><strong>{APPOINTMENT_SHORT_LABELS[task.appointment_type ?? "discovery"]} · {label || (task.appointment_status === "no_show" ? "No-show" : "Svolta")}</strong><small>{appointmentStamp(outcome?.scheduled_at || task.due_at)} · {task.appointment_host || task.assigned_to}</small></span>
+              {movingSale && <div className="activity-box lead-appointment-draft">
+                <b>Sposta appuntamento</b>
+                <LeadDateTimePicker value={movingSale.due} disabled={busy} onChange={due => setMovingSale({ ...movingSale, due })} />
+                <label>Nota<textarea value={movingSale.note} disabled={busy} onChange={e => setMovingSale({...movingSale, note:e.target.value})} /></label>
+                <div className="lead-appointment-actions">
+                  <button type="button" className="btn small" disabled={busy} onClick={() => setMovingSale(null)}>Annulla</button>
+                  <button type="button" className="btn small primary" disabled={busy || !movingSale.due} onClick={() => void saveGoogleMove()}>Salva modifica</button>
+                </div>
+              </div>}
+              {past.filter((v, index) => showAllVisits || index < 2 || v.canRebook).map(({ row, id, type, label, at, host, canRebook }) => {
+                const task = row.source === "crm" ? row.task : null;
+                const outcome = task && activityHistory.find(activity => activityTaskId(activity) === task.id && ["setting_call", "discovery_call", "demo_call"].includes(activity.event_type || ""));
+                const recordedOutcome = task?.appointment_outcome || outcome?.outcome;
+                const result = type === "setting" && recordedOutcome === "no_answer"
+                  ? "Non risponde" : recordedOutcome ? appointmentOutcomeLabel[recordedOutcome as AppointmentOutcome] : label;
+                return <div className="lead-appointment-overview-row past" key={id}>
+                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]} · {result || (task?.appointment_status === "no_show" ? "No-show" : "Svolta")}</strong><small>{appointmentStamp(outcome?.scheduled_at || at)} · {host}</small></span>
                   <div className="lead-appointment-actions">
-                  <button type="button" className="btn small" disabled={busy || !!appointmentDraft || !!booking} onClick={() => openAppointmentDraft(task, "outcome")}>Correggi esito</button>
-                    {canRecordRevenue && task.appointment_type === "demo" && task.appointment_status === "held" && recordedOutcome !== "lost" &&
-                      <button type="button" className="btn small" disabled={busy || !!appointmentDraft || !!booking} onClick={() => { setRevenueType("new"); setRevenueAppointmentId(task.id); setSection("payments"); }}>Registra incasso</button>}
+                    {canRebook && type !== "follow_up" && <button type="button" className="btn small primary" disabled={visitBusy}
+                      onClick={() => prepareAppointment(type, task && outcome?.event_key === outcomeKey(task.id) ? outcome.event_key : undefined)}>Riprenota</button>}
+                    <button type="button" className="btn small" disabled={visitBusy} onClick={() => row.source === "crm" ? openAppointmentDraft(row.task, "outcome") : setEditingSale(row.sale)}>Correggi esito</button>
+                    {canRecordRevenue && task && type === "demo" && task.appointment_status === "held" && recordedOutcome !== "lost" &&
+                      <button type="button" className="btn small" disabled={visitBusy} onClick={() => { setRevenueType("new"); setRevenueAppointmentId(task.id); setSection("payments"); }}>Registra incasso</button>}
                   </div>
                 </div>;
               })}
+              {past.some((v, i) => i >= 2 && !v.canRebook) && <button type="button" className="btn small" onClick={() => setShowAllVisits(!showAllVisits)}>{showAllVisits ? "Mostra meno" : "Tutti gli appuntamenti passati"}</button>}
               {!settingOutcomeDraft && appointmentForm}
               {booking && <LeadBookingForm type={booking.type} due={booking.due} note={booking.note} busy={busy}
                 onDue={due => setBooking({ ...booking, due })} onNote={note => setBooking({ ...booking, note })}
@@ -1294,10 +1351,10 @@ export default function LeadModal({
                     </select>
                   </label>}
               </LeadBookingForm>}
-              {!appointmentDraft && !booking && <div className="lead-appointment-actions lead-appointment-new">
+              {!movingSale && !appointmentDraft && !booking && <div className="lead-appointment-actions lead-appointment-new">
                 {!pendingSetting && planAudienceAllowsProspect && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("setting")}>Prenota setting</button>}
-                {!hasDiscovery && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("discovery")}>Prenota discovery</button>}
-                {!hasClosing && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("demo")}>Prenota closing</button>}
+                {!hasDiscovery && !past.some(v => v.canRebook && v.type === "discovery") && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("discovery")}>Prenota discovery</button>}
+                {!hasClosing && !past.some(v => v.canRebook && v.type === "demo") && <button type="button" className="btn small" disabled={busy || !appointmentsReady} onClick={() => prepareAppointment("demo")}>Prenota closing</button>}
               </div>}
             </div>
           )}
@@ -1307,7 +1364,7 @@ export default function LeadModal({
               <div className="tracker-heading"><div><b>Com’è andata?</b><p>Registra l’esito del setting o di un altro contatto.</p></div><span>1 CLIC</span></div>
               {actionGroup === "contact" && pendingSetting && !settingOutcomeDraft && <div className="lead-appointment-overview-row">
                 <span><strong>Setting telefonico</strong><small>{appointmentStamp(pendingSetting.due_at)}</small></span>
-                {settingDue ? <button type="button" className="btn small primary" disabled={busy || !!appointmentDraft || !!booking} onClick={() => openAppointmentDraft(pendingSetting, "outcome")}>Registra esito setting</button>
+                {settingDue ? <button type="button" className="btn small primary" disabled={busy || !!appointmentDraft || !!booking || !!movingSale} onClick={() => openAppointmentDraft(pendingSetting, "outcome")}>Registra esito setting</button>
                   : <small>Esito disponibile dall’orario fissato</small>}
               </div>}
               {settingOutcomeDraft && appointmentFeedback?.warning && <p role="alert" className="notice warn">{appointmentFeedback.text}</p>}
@@ -1803,15 +1860,23 @@ Grazie!`
           <button className="btn" onClick={closeLead} disabled={busy}>
             Chiudi
           </button>
-          {navigation && navigation.index < navigation.total - 1 && (section === "work" || section === "data") && <button className="btn" disabled={busy || !!appointmentDraft || !!booking} onClick={() => {
+          {navigation && navigation.index < navigation.total - 1 && (section === "work" || section === "data") && <button className="btn" disabled={busy || !!appointmentDraft || !!booking || !!movingSale} onClick={() => {
             if (commercialNote.trim() || revenueAmount) { setErr("Registra prima l’esito o l’incasso compilato, oppure svuota la relativa bozza."); return; }
             void save(() => { onUpdated?.(); navigation.onNext(); });
           }}>Salva e successivo →</button>}
-          {(isNew || section === "work" || section === "data") && <button className="btn primary" onClick={() => void save()} disabled={busy || !!appointmentDraft || !!booking}>
+          {(isNew || section === "work" || section === "data") && <button className="btn primary" onClick={() => void save()} disabled={busy || !!appointmentDraft || !!booking || !!movingSale}>
             {busy ? "Salvataggio…" : "Salva"}
           </button>}
         </footer>
       </div>
     </div>
+    {editingSale && lead && <GoogleSaleModal clientId={lead.client_id} sale={editingSale} leads={[lead]} fixedLead admin={canRecordRevenue}
+      onClose={() => setEditingSale(null)} onSaved={async warning => {
+        setEditingSale(null);
+        setAppointmentFeedback({ text: warning || "Esito registrato nelle KPI", warning: !!warning });
+        await Promise.all([reloadAppointments(), reloadActivityHistory(), canRecordRevenue && reloadPayments()]);
+        onUpdated?.();
+      }} />}
+    </>
   );
 }

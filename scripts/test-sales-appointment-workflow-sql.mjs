@@ -64,7 +64,32 @@ const outcome = (task, value, minutes = null, note = null) => scalar(
   "select to_jsonb(save_sales_appointment_outcome($1,$2,$3,$4,$5,null))",
   [task.id, task.updated_at, value, minutes, note],
 );
+const googleImport = readFileSync("supabase/upgrade_import_google_appointment.sql", "utf8");
+await db.exec(googleImport);
+await db.exec(googleImport);
 await db.exec("set role authenticated");
+const googleSale = {google_event_id:"external1",google_key:"external1|",contact_name:"Centro Test",
+  appointment_type:"discovery",lead_id:lead,revenue_type:"new",outcome:"pending",starts_at:date,booked_at:"2020-11-11T09:00:00Z"};
+const convert = (id, fields={}) => scalar("select import_google_appointment($1,$2,$3,30)",[client,id,{...googleSale,...fields}]);
+await db.exec("begin");
+assert.equal(await convert(discovery),discovery);
+assert.equal(await convert(discovery),discovery);
+assert.equal(await scalar("select count(*)::int from lead_activities"),1);
+assert.equal(await scalar("select google_event_id from sales_tasks"),"external1");
+await db.query("select reschedule_crm_appointment(id,updated_at,title,due_at+interval '2 days',null,30) from sales_tasks");
+assert.equal(await scalar("select scheduled_at=due_at from lead_activities,sales_tasks where event_type='discovery_booked'"),true);
+await assert.rejects(convert(demo),/già registrato/);
+await db.exec("rollback;begin");
+assert.equal(await convert(discovery,{outcome:"no_show"}),discovery);
+assert.equal(await scalar("select appointment_status from sales_tasks"),"no_show");
+assert.equal(await scalar("select count(*)::int from lead_activities where event_type='discovery_call'"),1);
+await book(demo,"discovery",lead,"appointment:"+discovery+":outcome");
+assert.equal(await scalar("select count(*)::int from sales_tasks"),2);
+await db.exec("rollback;begin");
+await db.query("insert into lead_activities(client_id,lead_id,scheduled_at,event_type,event_key) values($1,$2,$3,'discovery_booked','whatsapp:calendly:example')",[client,lead,date]);
+assert.equal(await convert(discovery),null);
+assert.equal(await scalar("select count(*)::int from sales_tasks"),0);
+await db.exec("rollback");
 const first = await book(discovery, "discovery", lead, null, reply);
 assert.equal(first.appointment_status, "scheduled");
 assert.equal((await book(discovery, "discovery", lead, null, reply)).id, first.id);

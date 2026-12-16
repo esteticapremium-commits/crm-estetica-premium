@@ -102,6 +102,7 @@ export interface SalesTask {
   appointment_status?: "scheduled" | "held" | "no_show" | "cancelled" | "rescheduled" | null;
   duration_minutes?: number | null;
   google_event_id?: string | null;
+  imported_google_key?: string | null;
   commercial_tracked?: boolean;
   appointment_outcome?: string | null;
   outcome_minutes?: number | null;

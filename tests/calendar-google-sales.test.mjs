@@ -281,3 +281,68 @@ test("refresh settimanale, la stessa ora rimane visibile se la griglia si estend
   render([]);
   assert.deepEqual(grid, {scrollTop:370,scrollLeft:110});
 });
+
+const { appointmentRows } = fixture("leadAppointments.ts", { "./googleSales": core });
+const external = { ...sale, id:"visit", client_id:"client", version:4, lead_id:"lead", outcome:"no_show" };
+
+test("Scheda lead: il no-show Google si riprenota, il secondo tentativo CRM conserva il primo", () => {
+  const first = appointmentRows([], [external]);
+  assert.equal(first.active.length, 0);
+  assert.equal(first.history[0].label, "No-show");
+  assert.equal(first.history[0].canRebook, true);
+  const retry = { id:"retry", due_at:"2035-02-01T10:00:00Z", appointment_type:"discovery", appointment_status:"scheduled" };
+  const again = appointmentRows([retry], [external]);
+  assert.equal(again.active[0].attempt, 2);
+  assert.equal(again.history[0].canRebook, false);
+  assert.equal(again.history[0].at, external.starts_at);
+  assert.equal(appointmentRows([{...retry, google_event_id:event.id}], [external]).history.length, 0);
+});
+
+test("Scheda lead: distingue date aperte, rimandi, impegni personali e vendite chiuse", () => {
+  const at = "2035-01-20T08:30:00Z";
+  assert.equal(appointmentRows([], [{...external, outcome:"pending"}]).active.length, 1);
+  assert.equal(appointmentRows([], [{...external, outcome:"rescheduled",next_action_at:at}]).active[0].at, at);
+  assert.equal(appointmentRows([], [{...external, ...core.persistChoice("postponed", "")}]).history[0].canRebook, true);
+  assert.equal(appointmentRows([], [{...external, outcome:"excluded"}]).history.length, 0);
+  assert.equal(appointmentRows([], [{...external, outcome:"won"}]).history[0].canRebook, false);
+});
+
+test("Spostamento Google: salva con controllo di versione, non riapre un no-show, segnala errori di sincronizzazione", async () => {
+  const calls = [];
+  const {moveGoogleAppointment} = fixture("googleAppointmentEdit.ts", {
+    "./googleSales":core, "./async":{withTimeout:r=>r},
+    "./supabaseClient":{supabase:{rpc:async (fn,params)=>{calls.push([fn,params]);return {data:external}}}},
+    "./calendarGoogle":{moveGoogleSaleEvent:async (...args)=>{calls.push(args);throw Error("offline")}},
+  });
+  const next = new Date("2035-01-23T12:00Z");
+  assert.equal((await moveGoogleAppointment(external,next)).ok,false);
+  assert.equal(calls.length,0);
+  const result = await moveGoogleAppointment({...external,outcome:"pending"},next);
+  assert.equal(result.ok,true);
+  assert.match(result.warning,/Google/);
+  assert.equal(calls[0][1].p_expected_version,4);
+  assert.equal(calls[0][1].p_sale.starts_at,next.toISOString());
+  assert.deepEqual(calls[1],[event.id,external.starts_at,next.toISOString(),external.google_key]);
+});
+
+test("Google PATCH cambia solo l’orario della stessa istanza e rifiuta modifiche concorrenti", async () => {
+  const source = readFileSync("src/calendarGoogle.ts","utf8").split("export async function moveGoogleSaleEvent")[1];
+  const {outputText} = ts.transpileModule("export async function moveGoogleSaleEvent"+source, {
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  });
+  const api = {}, writes=[];
+  new Function("exports","googleFetch",outputText)(api,async (path,options)=>{
+    if (options) writes.push({path,options});
+    return {...event,etag:"v1"};
+  });
+  const next = "2035-01-23T12:00:00.000Z";
+  await api.moveGoogleSaleEvent(event.id,external.starts_at,next,external.google_key);
+  assert.equal(writes[0].options.method,"PATCH");
+  assert.equal(writes[0].options.headers["If-Match"],"v1");
+  const body = JSON.parse(writes[0].options.body);
+  assert.deepEqual(Object.keys(body),["start","end"]);
+  assert.equal(body.end.dateTime,"2035-01-23T12:30:00.000Z");
+  await assert.rejects(api.moveGoogleSaleEvent(event.id,"2035-01-10T12:00Z",next,external.google_key));
+  await assert.rejects(api.moveGoogleSaleEvent(event.id,external.starts_at,next,"other|"));
+  assert.equal(writes.length,1);
+});
