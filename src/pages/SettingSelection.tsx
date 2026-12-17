@@ -32,6 +32,19 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
     lock.current = true;
     setBusy(true); setError(""); setMessage("");
     try {
+      const fromMonitor = action === "withdraw" && !!operator;
+      if (fromMonitor) {
+        // The general "Assegnati" action can span multiple operators. A card belongs to just one.
+        const current = await withTimeout(supabase.rpc("manage_setting_pipeline", {
+          p_client: client, p_pipeline: pipeline, p_action: "read", p_ids: [], p_operator: null,
+        }));
+        const latest = current.data as SettingRoster | null;
+        if (current.error || ids.length !== 1 || !latest?.entries.some(entry =>
+          entry.lead_id === ids[0] && entry.setter_id === operator && entry.state !== "booked")) {
+          if (latest?.entries && latest.operators) setRoster(latest);
+          throw new Error("Incarico non disponibile. Aggiorna la pipeline e verifica l’assegnazione.");
+        }
+      }
       const { data, error } = await withTimeout(supabase.rpc("manage_setting_pipeline", {
         p_client: client, p_pipeline: pipeline, p_action: action, p_ids: ids, p_operator: operator || null,
       }));
@@ -59,12 +72,13 @@ export function useSettingSelection(config: Config | undefined, leads: Lead[], s
         } catch { setError("Non riesco a verificare eventuali bozze locali."); }
       }
       if (action !== "read") {
-        setMonitorId(action === "assign" ? operator || "" : "");
+        if (!fromMonitor) setMonitorId(action === "assign" ? operator || "" : "");
         setChosen(new Set());
         const labels = {add:"aggiunti alla lista privata",remove:"rimossi dalla lista",assign:"assegnati",withdraw:"riportati nella lista privata"};
-        setMessage("Lead " + labels[action] + " · " + ids.length);
+        setMessage(fromMonitor ? "Lead rimosso dalla pipeline dell’operatore. Lo trovi in «Da assegnare»."
+          : "Lead " + labels[action] + " · " + ids.length);
         if (action === "add" && !config?.dedicated) config?.open();
-        else setView(action === "assign" ? "assigned" : "draft");
+        else if (!fromMonitor) setView(action === "assign" ? "assigned" : "draft");
       }
       return true;
     } catch (reason) {
@@ -152,7 +166,7 @@ export function SettingTools({selection: s, visible}: {selection: Selection; vis
   return <section className="setting-manager" aria-label="Gestione Pipeline Setting">
     <div className="setting-head">
       <div><h1>{s.config.dedicated ? "Pipeline Setting" : "Seleziona per Setting"}</h1>
-        <p>{s.monitor ? "Sola lettura · Solo le discovery confermate entrano nel tuo calendario e spostano il lead in DISCOVERY."
+        <p>{s.monitor ? "Puoi rimuovere i lead da questa pipeline. Le discovery già prenotate restano in calendario."
           : s.mode === "assigned" ? "Controlla chi sta chiamando i centri e gli esiti delle chiamate."
           : s.mode === "pick" ? "Seleziona anche da più colonne. Le schede restano nella pipeline originale."
           : "Lista privata. Solo i lead che assegni saranno visibili a chi chiama."}</p>
@@ -170,6 +184,7 @@ export function SettingTools({selection: s, visible}: {selection: Selection; vis
         <button type="button" disabled={s.busy} aria-pressed={!s.monitor && s.mode==="draft"} onClick={()=>s.change("draft")}>Da assegnare · {entries.length-assigned}</button>
         <button type="button" disabled={s.busy} aria-pressed={!s.monitor && s.mode==="assigned"} onClick={()=>s.change("assigned")}>Assegnati · {assigned}</button>
       </div>}
+      {s.monitor && <button className="btn small" disabled={s.busy} onClick={()=>void s.run("read")}>Aggiorna</button>}
       {!s.monitor && <>
       {s.mode === "pick" && <button type="button" className="btn" disabled={s.busy} onClick={s.cancel}>Annulla</button>}
       <SelectGroup leads={visible} title="tutti i lead visibili" />

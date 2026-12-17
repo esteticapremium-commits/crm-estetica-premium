@@ -1,4 +1,4 @@
-import { matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
+import { canWithdrawSetting, matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
 import SetterAgenda from "./SetterAgenda";
 import { canCopyMeet, bookedDiscoveries, canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable,
@@ -110,8 +110,9 @@ async function readSetterWorkspace(clientId: string, from: string, to: string, s
 }
 
 type SetterProps = { clientId: string } & (
-  | { admin: false; monitorId?: never; entries?: never }
-  | { admin: true; monitorId: string; entries: SettingEntry[] }
+  | { admin: false; monitorId?: never; entries?: never; withdrawing?: never; onWithdraw?: never }
+  | { admin: true; monitorId: string; entries: SettingEntry[]; withdrawing: boolean;
+      onWithdraw: (id: string, operator: string) => Promise<boolean> }
 );
 
 // Prefer the actual finger or cursor over the card area, which may span two columns.
@@ -127,8 +128,10 @@ const settingCollision: CollisionDetection = args => {
   return hits;
 };
 
-export default function Setter({ clientId, admin, monitorId, entries }: SetterProps) {
+export default function Setter({ clientId, admin, monitorId, entries, withdrawing, onWithdraw }: SetterProps) {
   const [workspace, setWorkspace] = useState<Workspace>();
+  const [withdrawId, setWithdrawId] = useState<string>();
+  const assignments = useMemo(() => new Map(entries?.map(entry => [entry.lead_id, entry])), [entries]);
   const [agenda, setAgenda] = useState(false);
   const bookings = useMemo(() => bookedDiscoveries(workspace?.queue || []), [workspace]);
   const [lastUpdated, setLastUpdated] = useState(0);
@@ -167,6 +170,11 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
   const totals = loading ? undefined : workspace?.totals;
   const pickedLead = pickId ? workspace?.queue.find(lead => lead.lead_id === pickId) : undefined;
   const activeLead = workspace?.queue.find(lead => lead.lead_id === activeLeadId);
+  const withdrawLead = withdrawId ? workspace?.queue.find(lead => lead.lead_id === withdrawId) : undefined;
+  function withdrawAction(lead: SetterLead) {
+    return admin && canWithdrawSetting(monitorId, lead, assignments.get(lead.lead_id))
+      ? () => setWithdrawId(lead.lead_id) : undefined;
+  }
 
   const load = useCallback(async (quiet = false) => {
     const request = ++version.current;
@@ -175,7 +183,6 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
     try {
       const workspace = await readSetterWorkspace(clientId, from, to, monitorId);
       if (admin) {
-        const assignments = new Map(entries.map(entry => [entry.lead_id, entry]));
         workspace.queue = workspace.queue.filter(item =>
           matchesOperatorAssignment(monitorId, item, assignments.get(item.lead_id)));
       }
@@ -188,7 +195,7 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
     } finally {
       if (version.current === request) setLoading(false);
     }
-  }, [clientId, from, to, admin, monitorId, entries]);
+  }, [clientId, from, to, admin, monitorId, assignments]);
 
   useEffect(() => { void load(); return () => { version.current += 1; }; }, [load]);
   useEffect(() => {
@@ -274,7 +281,7 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
   }
 
   function renderLeadCard(lead: SetterLead, draggable = false) {
-    return <SetterCard key={lead.lead_id} lead={lead} admin={admin} now={now}
+    return <SetterCard key={lead.lead_id} lead={lead} admin={admin} now={now} onWithdraw={withdrawAction(lead)}
       onMove={!admin && lead.state !== "booked" && !moving ? () => setPickId(lead.lead_id) : undefined}
       draggable={draggable && lead.state !== "booked" && !moving} onOpen={() => openLead(lead.lead_id)}
       onBook={!admin && canScheduleDiscovery(lead.state) ? () => openLead(lead.lead_id, "book") : undefined} />;
@@ -377,9 +384,18 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
     </div>
     {metrics}
     </>}
+    {admin && withdrawLead && <WithdrawDialog lead={withdrawLead} busy={withdrawing}
+      allowed={!!withdrawAction(withdrawLead)} onClose={() => setWithdrawId(undefined)}
+      onConfirm={async () => {
+        if (!withdrawAction(withdrawLead) || !await onWithdraw(withdrawLead.lead_id, monitorId)) return false;
+        setWithdrawId(undefined);
+        setActiveLeadId(undefined);
+        setWorkspace(current => current && { ...current, queue: current.queue.filter(item => item.lead_id !== withdrawLead.lead_id) });
+        return true;
+      }} />}
     {!admin && pickedLead && <SetterMoveDialog lead={pickedLead} onClose={() => setPickId(undefined)}
       onChoose={target => { setPickId(undefined); void moveLead(pickedLead.lead_id, target); }} />}
-    {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} feedback={workFeedback} initialAction={initialAction}
+    {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} onWithdraw={withdrawAction(activeLead)} feedback={workFeedback} initialAction={initialAction}
       index={index} total={navigation.length} onNavigate={pos => {
         setWorkFeedback(""); setInitialAction(""); setActiveLeadId(navigation[pos]);
       }}
@@ -440,8 +456,39 @@ function SetterDropTarget({ stage, title, blocked }: { stage: SettingColumn; tit
   return <div ref={setNodeRef} data-over={isOver} data-blocked={blocked}>{title}</div>;
 }
 
-function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook }: {
-  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void; onMove?: () => void; onBook?: () => void;
+function WithdrawDialog({ lead, busy, allowed, onClose, onConfirm }: {
+  lead: SetterLead; busy: boolean; allowed: boolean; onClose: () => void; onConfirm: () => Promise<boolean>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return <dialog ref={ref} className="setting-dialog setter-withdraw-dialog" aria-label="Rimuovi dalla pipeline"
+    onCancel={event => { if (busy) event.preventDefault(); }} onClose={onClose}>
+    <h2>Rimuovi dalla pipeline di {lead.setter_name}?</h2>
+    <p><strong>{lead.name || "Lead senza nome"}</strong>{lead.phone && " · " + lead.phone}</p>
+    <p>Il lead tornerà in «Da assegnare». {lead.setter_name} non vedrà più la scheda né eventuali richiami.
+      La tua pipeline e lo storico delle chiamate resteranno invariati.</p>
+    {(!allowed || failed) && <p className="notice err" role="alert">Rimozione non confermata. Chiudi e aggiorna la pipeline per verificare l’incarico.</p>}
+    <div className="setting-actions">
+      <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>{failed || !allowed ? "Chiudi" : "Annulla"}</button>
+      {allowed && !failed && <button type="button" className="btn primary" disabled={busy}
+        onClick={async () => { if (!await onConfirm()) setFailed(true); }}>{busy ? "Rimozione…" : "Rimuovi dalla pipeline"}</button>}
+    </div>
+  </dialog>;
+}
+
+function WithdrawButton({ lead, onWithdraw }: { lead: SetterLead; onWithdraw: () => void }) {
+  return <button type="button" className="btn small setter-withdraw" aria-haspopup="dialog"
+    aria-label={"Rimuovi dalla pipeline di " + lead.setter_name + " · " + (lead.name || lead.phone || "lead")}
+    {...stopDrag} onClick={event => { event.stopPropagation(); onWithdraw(); }}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" /><path d="M7.5 12h9" />
+    </svg>Rimuovi dalla pipeline
+  </button>;
+}
+
+function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook, onWithdraw }: {
+  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void; onMove?: () => void; onBook?: () => void; onWithdraw?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.lead_id, disabled: !draggable });
   return <div ref={setNodeRef} className={"card" + (isDragging ? " dragging" : "")}
@@ -470,7 +517,8 @@ function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook }: {
       {lead.note && <span className="chip note">Nota</span>}
       <span className="chip setter-list-stage">{stageLabel(lead)}</span>
     </div>
-    {(onMove || onBook) && <div className="setter-card-actions">
+    {(onMove || onBook || onWithdraw) && <div className="setter-card-actions">
+      {onWithdraw && <WithdrawButton lead={lead} onWithdraw={onWithdraw} />}
       {onMove && <button className="btn small setter-card-move" type="button" aria-haspopup="dialog"
         aria-label={`Sposta ${lead.name || lead.phone || "lead"}`} title={draggable ? "Trascina o tocca per scegliere la fase" : "Scegli la fase"}
         {...stopDrag} onPointerDown={event => { event.stopPropagation(); if (draggable) listeners?.onPointerDown?.(event); }}
@@ -497,8 +545,8 @@ function SetterDropColumn({ stage, title, color, count, disabled, children }: {
   </div>;
 }
 
-function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, index, total, onNavigate, onClose, onSaved }: {
-  clientId: string; lead: SetterLead; admin: boolean; feedback: string; initialAction: SetterAction | "";
+function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initialAction, index, total, onNavigate, onClose, onSaved }: {
+  clientId: string; lead: SetterLead; admin: boolean; onWithdraw?: () => void; feedback: string; initialAction: SetterAction | "";
   index: number; total: number; onNavigate: (index: number) => void; onClose: () => void; onSaved: (bookedAt: string | null) => void;
 }) {
   const workAllowed = !admin && lead.state !== "booked";
@@ -623,6 +671,7 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
         <button className="btn" disabled={locked || index >= total - 1} onClick={() => leave(() => onNavigate(index + 1))}>Successivo →</button>
       </div>
       <div className="lead-context"><span>{stageLabel(lead)} · {lead.state === "booked" ? lead.seller_name : lead.setter_name}</span>
+        {onWithdraw && <WithdrawButton lead={lead} onWithdraw={onWithdraw} />}
         {!admin && lead.phone && <a className="btn primary" href={`tel:${lead.phone.replace(/[^\d+*#,;]/g, "")}`}>Chiama</a>}
       </div>
       <nav className="lead-sections" aria-label="Sezioni del lead">

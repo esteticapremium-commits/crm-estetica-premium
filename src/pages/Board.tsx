@@ -394,7 +394,8 @@ export default function Board({
       <SettingTools selection={selection} visible={[]} />
       <Suspense fallback={<p role="status">Caricamento pipeline…</p>}>
         <OperatorBoard key={selection.monitor.id} clientId={client.id} admin={true}
-          monitorId={selection.monitor.id} entries={selection.roster.entries} />
+          monitorId={selection.monitor.id} entries={selection.roster.entries}
+          withdrawing={selection.busy} onWithdraw={(id, operator) => selection.run("withdraw", [id], operator)} />
       </Suspense>
     </div>;
   }

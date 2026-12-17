@@ -60,3 +60,10 @@ export function updateDraft(raw: string | null, action: SettingAction, ids: stri
 export function matchesOperatorAssignment(operatorId: string, row: {lead_id:string; setter_id:string}, entry?: SettingEntry) {
   return !!operatorId && row.setter_id === operatorId && entry?.lead_id === row.lead_id && entry.setter_id === operatorId;
 }
+
+export function canWithdrawSetting(operatorId: string | undefined, row: {
+  lead_id: string; setter_id: string; state: string; discovery_at: string | null; database_contact?: boolean;
+}, entry?: SettingEntry) {
+  return !!operatorId && !row.database_contact && !row.discovery_at && row.state !== "booked"
+    && entry?.state !== "booked" && matchesOperatorAssignment(operatorId, row, entry);
+}

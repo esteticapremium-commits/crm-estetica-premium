@@ -59,3 +59,19 @@ test("Il monitor del titolare mostra solo le assegnazioni della persona e della 
   assert.equal(api.matchesOperatorAssignment("asmaa",a,{...a,setter_id:"collega"}),false);
   assert.equal(api.matchesOperatorAssignment("collega",a,a),false);
 });
+
+test("Il titolare può ritirare dalla pipeline solo un incarico attuale senza discovery", () => {
+  const entry = { lead_id:"centro", setter_id:"asmaa", state:"new" };
+  const lead = { ...entry, discovery_at:null };
+  for (const state of ["new", "follow_up", "not_interested"]) {
+    assert.equal(api.canWithdrawSetting("asmaa", { ...lead, state }, entry), true);
+  }
+  assert.equal(api.canWithdrawSetting(undefined,lead,entry), false);
+  assert.equal(api.canWithdrawSetting("asmaa",lead,undefined), false);
+  for (const patch of [{setter_id:null}, {setter_id:"altra"}, {lead_id:"altro"}, {state:"booked"}]) {
+    assert.equal(api.canWithdrawSetting("asmaa",lead,{ ...entry, ...patch }), false);
+  }
+  for (const patch of [{state:"booked"}, {discovery_at:"2026-12-18T14:00Z"}, {database_contact:true}, {setter_id:"altra"}]) {
+    assert.equal(api.canWithdrawSetting("asmaa",{...lead,...patch},entry), false);
+  }
+});

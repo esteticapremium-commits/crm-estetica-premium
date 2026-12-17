@@ -207,3 +207,18 @@
 .setter-meet { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-size: 13px; }
 .setter-meet label, .setter-meet input { width: 100%; min-width: 0; }
 .setter-meet .btn { min-height: 44px; }
+
+.theme-premium .setter-page .btn.setter-withdraw {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 40px; color: var(--ep-danger, #a33931); background: var(--ep-surface);
+}
+.setter-page .setter-card-actions .setter-withdraw { flex: 1; }
+.setter-withdraw-dialog { overflow-wrap: anywhere; }
+.setter-withdraw-dialog h2 { margin: 0; font-size: 19px; line-height: 1.25; }
+.setter-withdraw-dialog p { line-height: 1.45; }
+.setter-withdraw-dialog .setting-actions { justify-content: flex-end; margin-top: 20px; }
+@media (max-width:760px) {
+  .theme-premium .setter-page .btn.setter-withdraw,
+  .theme-premium .setter-withdraw-dialog .setting-actions .btn { min-height: 44px; }
+  .setter-page .lead-context:has(.setter-withdraw) { flex-wrap: wrap; }
+}
