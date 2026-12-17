@@ -19,10 +19,15 @@ function matches(meeting, event) {
   const scheduled = Date.parse(meeting.scheduled_start_time);
   const recorded = Date.parse(meeting.recording_start_time);
   const scheduledMatch = Math.abs(scheduled - event.at) <= 60000;
-  if (!scheduledMatch && (Number.isFinite(scheduled) || !(Math.abs(recorded - event.at) <= 15 * 60000))) return false;
+
   const code = meetCode(event.meet);
   const recordingCode = meetCode(meeting.meeting_url);
   if (code && recordingCode && code !== recordingCode) return false;
+  // Link-only bookings (including setter calls) can be labelled Impromptu.
+  // Never relax the time check on the strength of a name or email alone.
+  const impromptu = /^impromptu google meet meeting$/i.test(meeting.meeting_title || meeting.title || '');
+  if (!scheduledMatch && (Math.abs(recorded - event.at) > 15 * 60000 || !Number.isFinite(recorded) ||
+    (Number.isFinite(scheduled) && !(impromptu && code && code === recordingCode)))) return false;
   const email = normalized(event.email);
   const invitees = (meeting.calendar_invitees || []).map(i => normalized(i.email)).filter(e =>
     e && e !== normalized(meeting.recorded_by?.email) && !e.endsWith('@estetica-premium.it'));
@@ -79,11 +84,11 @@ async function transcript(ticket, key, signal) {
   return lines.length ? { state: 'ready', lines } : { state: 'pending' };
 }
 
-async function listMeetings(start, end, key, signal) {
+async function listMeetings(start, end, key, signal, metrics = false) {
   const url = new URL('https://api.fathom.ai/external/v1/meetings');
   url.searchParams.set('created_after', new Date(start - 7200000).toISOString());
   url.searchParams.set('created_before', new Date(end + 86400000).toISOString());
-  url.searchParams.set('include_summary', 'true');
+  if (!metrics) url.searchParams.set('include_summary', 'true');
   const found = new Map();
   for (let page = 0; page < 10; page++) {
     const response = await fetch(url, { signal, redirect: 'error', headers: { 'X-Api-Key': key } });
@@ -110,28 +115,73 @@ function reviewedEvent(review, event) {
     (review.event_key === event.id || (event.googleId && review.event_key === 'google-' + event.googleId));
 }
 
+// A recording of the host waiting alone is not evidence that a lead attended.
+// Read the transcript only for unresolved, uniquely linked discoveries. Send
+// only the attendance signal and duration to the KPI view.
+async function presence(meeting, key, signal) {
+  const started = Date.parse(meeting.recording_start_time);
+  const ended = Date.parse(meeting.recording_end_time);
+  if (!(ended > started && ended <= Date.now())) return null;
+  const url = new URL('https://api.fathom.ai/external/v1/recordings/' + meeting.recording_id + '/transcript');
+  const response = await fetch(url, { signal, redirect: 'error', headers: { 'X-Api-Key': key } });
+  if (response.status === 202 || response.status === 404) return null;
+  if (!response.ok) throw new Error('Transcript');
+  const { transcript } = await response.json();
+  const speakers = new Set();
+  for (const line of transcript || []) {
+    const speaker = words(line.speaker?.display_name);
+    if (!speaker || /^(unknown|sconosciuto|fathom|notetaker)\b/.test(speaker) || !line.text?.trim()) continue;
+    speakers.add(speaker);
+    if (speakers.size >= 2) return Math.max(1, Math.round((ended - started) / 60000));
+  }
+  return null;
+}
+
 async function syncWeek(body, key, signal, readReviews) {
   const { from, to, events } = body;
+  const metrics = body.mode === 'metrics';
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from || to - from > 8 * 86400000 ||
       from < 0 || from > Date.now() || !Array.isArray(events) || events.length > 500) return { state: 'unavailable' };
   const candidates = events.filter(e => e && typeof e.id === 'string' && Number.isFinite(e.at)
     && e.at >= from && e.at < to && e.at <= Date.now());
   const [data, reviews] = await Promise.all([
-    listMeetings(from, Math.min(to, Date.now()), key, signal), readReviews(from, to),
+    listMeetings(from, Math.min(to, Date.now()), key, signal, metrics), readReviews(from - 900000, to + 900000),
   ]);
   if (!data.meetings) return data;
   const items = data.meetings.flatMap(meeting => {
     const scheduled = Date.parse(meeting.scheduled_start_time);
     const at = Number.isFinite(scheduled) ? scheduled : Date.parse(meeting.recording_start_time);
-    if (!(at >= from && at < to && at <= Date.now())) return [];
+    if (!(at >= from - 900000 && at < to + 900000 && at <= Date.now())) return [];
     const review = reviewOf(meeting, reviews);
     const eligible = candidates.filter(event => review ? reviewedEvent(review, event) : matches(meeting, event));
+    if (!eligible.length && (at < from || at >= to)) return [];
     return [{ meeting, at, eligible, review }];
 
   });
   // Require uniqueness in both directions. Two calls in the same slot must never overwrite one another.
   const counts = new Map();
   for (const item of items) for (const e of item.eligible) counts.set(e.id, (counts.get(e.id) || 0) + 1);
+  if (metrics) {
+    const linked = [], pending = [];
+    for (const { meeting, eligible } of items) {
+      if (eligible.length !== 1 || counts.get(eligible[0].id) !== 1) continue;
+      const event = eligible[0];
+      const entry = { event: event.id, url: recordingLink(meeting.url), minutes: null };
+      linked.push(entry);
+      if (event.checkPresence === true) pending.push({ meeting, entry });
+    }
+    let partial = false;
+    // Keep requests bounded even when a period has many unfinished calls.
+    async function worker() {
+      while (pending.length && !signal.aborted) {
+        const { meeting, entry } = pending.pop();
+        try { entry.minutes = await presence(meeting, key, signal); }
+        catch { partial = true; }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    return { state: 'ready', linked, partial: partial || pending.length > 0 };
+  }
   const linked = [], separate = [], reviewed = [];
   for (const { meeting, at, eligible, review } of items.sort((a,b) => b.at - a.at)) {
     if (review?.label && !review.event_key) {
@@ -171,7 +221,7 @@ export default async function handler(req, res) {
   const authorization = req.headers.authorization || '';
   if (!/^Bearer [\w.-]+$/.test(authorization)) return fail(401);
   const { eventId, leadId, source, mode = 'previous' } = req.body || {};
-  if (!['week','previous','transcript'].includes(mode)) return fail(400);
+  if (!['week','metrics','previous','transcript'].includes(mode)) return fail(400);
   if (mode === 'previous' && (![leadId, eventId].every(id => typeof id === 'string' && uuid.test(id)) || !['crm','google'].includes(source))) return fail(400);
   const signal = AbortSignal.timeout(14000);
   // Vite may use the CRM's fallback public anon key when no runtime env is present.
@@ -200,7 +250,7 @@ export default async function handler(req, res) {
       });
       return new Map(records.map(row => [row.call_id, row]));
     }
-    if (mode === 'week') return res.status(200).json(await syncWeek(req.body, key, signal, readReviews));
+    if (mode === 'week' || mode === 'metrics') return res.status(200).json(await syncWeek(req.body, key, signal, readReviews));
     if (mode === 'transcript') return res.status(200).json(await transcript(req.body.ticket, key, signal));
     // Both dates and the identity are resolved with the signed-in user's database permissions.
     const { table, date } = tables[source];

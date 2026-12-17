@@ -1,3 +1,4 @@
+import { applyPresence, useFathomMetrics } from "../fathomMetrics";
 import { appointmentForecast, currentBookings, type ForecastAppointment } from "../calendlyRebooking";
 import { linkedAppointmentRates } from "../salesReporting";
 import { addDays, calculateKpiRows, isCallActivity, isHeldDiscovery, phoneAttempts, sumRows, kpiActivityDate, type DailyKpi, type EvidenceKind } from "../salesKpiRows";
@@ -65,7 +66,7 @@ const showUpDemoClient = (row: DailyKpi) => pct(row.demoClientHeldBooked, row.de
 const showUpClosing = (row: DailyKpi) => pct(row.demoHeldBooked + row.demoClientHeldBooked, row.demoScheduled + row.demoClientScheduled);
 const showUpTotal = (row: DailyKpi) => pct(attendedScheduled(row), scheduled(row));
 const discoveryDemoDrop = (row: DailyKpi) => pct(Math.max(row.discoveryLeads - row.discoveryConvertedLeads, 0), row.discoveryLeads);
-const qualificationRate = (row: DailyKpi) => pct(row.qualified, row.discoveryHeld);
+const qualificationRate = (row: DailyKpi) => pct(row.qualified, row.discoveryHeld - row.discoveryUnrated);
 const winRate = (row: DailyKpi) => pct(row.won, row.proposals);
 const closeRate = (row: DailyKpi) => pct(row.won, row.demoHeld + row.demoClientHeld);
 const averageDeal = (row: DailyKpi) => (row.won > 0 ? row.contractValue / row.won : null);
@@ -76,7 +77,7 @@ const roi = (row: DailyKpi) => (row.costs > 0 ? collected(row) / row.costs : nul
 
 export default function Kpi({ client, meName, admin, headerTools }: { client: Client; meName: string; admin: boolean; headerTools?: ReactNode }) {
   const [detail, setDetail] = useState<EvidenceKind | null>(null);
-  const [rawActivities, setActivities] = useState<LeadActivity[]>([]);
+  const [savedActivities, setActivities] = useState<LeadActivity[]>([]);
   const [rawOutreach, setOutreach] = useState<SalesOutreachEvent[]>([]);
   const [outreachReady, setOutreachReady] = useState(false);
   const [instantlyActive, setInstantlyActive] = useState(false);
@@ -97,8 +98,22 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   const [seller, setSeller] = useState(admin ? "all" : meName);
   const [channel, setChannel] = useState<ChannelFilter>("all");
   const [origin, setOrigin] = useState<'all' | 'pipeline' | 'google'>('all');
-  const [googleSales, setGoogleSales] = useState<GoogleSale[]>([]);
+  const [savedSales, setGoogleSales] = useState<GoogleSale[]>([]);
   const [googleSalesError, setGoogleSalesError] = useState<string | null>(null);
+  const range = useMemo(() => {
+    const end = today();
+    if (preset === "custom") return { from: customFrom, to: customTo };
+    if (preset === "today") return { from: end, to: end };
+    if (preset === "yesterday") { const day = addDays(end, -1); return { from: day, to: day }; }
+    if (preset === "month") return { from: `${end.slice(0, 7)}-01`, to: end };
+    return { from: addDays(end, -(Number(preset) - 1)), to: end };
+  }, [preset, customFrom, customTo]);
+
+  const fathom = useFathomMetrics(admin && !loading && !error && !googleSalesError, {
+    clientId: client.id, range, sales: savedSales, leads: rawLeads,
+  });
+  const { activities: rawActivities, google: googleSales } = useMemo(
+    () => applyPresence(savedActivities, savedSales, fathom?.matches || []), [savedActivities, savedSales, fathom]);
   const bookings = useMemo(() => currentBookings(rawActivities, googleSales, origin), [rawActivities, googleSales, origin]);
   const { activities, externalSales } = bookings;
   const outreach = useMemo(() => origin === 'google' ? [] : rawOutreach, [origin, rawOutreach]);
@@ -118,15 +133,6 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   const [forecastTo, setForecastTo] = useState(addDays(today(), 30));
   const [forecastError, setForecastError] = useState<string | null>(null);
 
-  const range = useMemo(() => {
-    const end = today();
-    if (preset === "custom") return { from: customFrom, to: customTo };
-    if (preset === "today") return { from: end, to: end };
-    if (preset === "yesterday") { const day = addDays(end, -1); return { from: day, to: day }; }
-    if (preset === "month") return { from: `${end.slice(0, 7)}-01`, to: end };
-    return { from: addDays(end, -(Number(preset) - 1)), to: end };
-  }, [preset, customFrom, customTo]);
-
   const forecastRange = useMemo(() => {
     const start = today();
     if (forecastPreset === "custom") return { from: forecastFrom, to: forecastTo };
@@ -137,9 +143,10 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   }, [forecastFrom, forecastPreset, forecastTo]);
 
   const loadRevision = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     const revision = ++loadRevision.current;
-    setLoading(true); setError(null); setSetupWarning(false);
+    if (!background) setLoading(true);
+    setError(null); setSetupWarning(false);
     try {
       const [sources, leadResult, contractResult, costResult, integrationResult, futureResult] = await withTimeout(Promise.all([
         loadSalesKpiSources(client.id),
@@ -178,6 +185,12 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   }, [admin, client.id]);
 
   useEffect(() => { void load(); return () => { loadRevision.current += 1; }; }, [load]);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden && admin && range.to >= today()) void load(true);
+    }, 300000);
+    return () => clearInterval(timer);
+  }, [load, admin, range.to]);
   useEffect(() => { if (!admin) { setSeller(meName); setForecastSeller("all"); } }, [admin, meName]);
 
   const leadById = useMemo(() => new Map(leads.map((lead) => [lead.id, lead])), [leads]);
@@ -257,6 +270,7 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
   }), [rawActivities, outreach, revenue, standalone, range.from, range.to, leads, contracts, costs,
     googleSales, rawRevenue, origin, channel, seller, outreachReady]);
 
+  const byEvent = new Map(fathom?.matches.map(m => [m.event,m]));
   const total = useMemo(() => {
     const aggregate = sumRows(rows);
     // Nel totale periodo ogni lead raggiunto vale una sola volta, anche se è
@@ -348,7 +362,10 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
       <div><span className="eyebrow">CONTROLLO COMMERCIALE</span><h1>KPI vendite</h1><p>Acquisizione lead → discovery telefonica → closing in videochiamata → contratto e incasso.</p></div>
       <div className="section-header-actions">{headerTools}<button className="btn" onClick={() => void load()}>Aggiorna</button><button className="btn" onClick={() => setOutreachOpen(true)}>+ Dati outreach</button>{admin && <button className="btn primary" onClick={() => setCostOpen(true)}>+ Registra costo</button>}</div>
     </div>
+    {total.discoveryUnrated > 0 && <p className="notice" role="status">Fathom ha rilevato {total.discoveryUnrated} discovery in attesa di valutazione. Sono incluse nelle presenze. La percentuale in target considera solo quelle già valutate.</p>}
     {error && <div className="notice err">{error}</div>}
+    {fathom?.partial && <div className="notice warn">Sincronizzazione Fathom incompleta. I risultati registrati nel CRM restano inclusi.</div>}
+    {!fathom && !loading && <small role="status">Verifica delle presenze su Fathom…</small>}
     {appointmentReadError && <div className="notice warn">{appointmentReadError}</div>}
     {setupWarning && <div className="notice warn"><b>Tracciamento KPI da completare nel database.</b> La pagina mostra i dati disponibili, ma incassi, costi e colonne nuove saranno completi dopo le migrazioni <code>upgrade_sales_kpis.sql</code> e <code>upgrade_sales_kpis_v2.sql</code>.</div>}
     {outreachConflicts.length > 0 && <div className="notice warn"><b>Possibile doppio conteggio Instantly.</b> In {outreachConflicts.length === 1 ? "questa giornata" : "queste giornate"} ({outreachConflicts.join(", ")}) risultano sia invii registrati a mano sia invii arrivati dal webhook: i volumi si sommano. Tieni una sola delle due fonti.</div>}
@@ -394,7 +411,7 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
       <Summary label="SHOW UP DISCOVERY" value={formatPct(showUpDiscovery(total))} detail={`${total.discoveryHeldBooked} presenti / ${total.discoveryScheduled} previsti`} />
       <Summary label="SHOW UP CLOSING" value={formatPct(showUpClosing(total))} detail={`${total.demoHeldBooked + total.demoClientHeldBooked} presenti / ${total.demoScheduled + total.demoClientScheduled} previsti`} />
       <Summary label="DROP D/DE" value={formatPct(discoveryDemoDrop(total))} detail={`${Math.max(total.discoveryLeads - total.discoveryConvertedLeads, 0)} lead senza closing / ${total.discoveryLeads} lead con discovery`} />
-      <Summary label="% in target" value={formatPct(qualificationRate(total))} detail={`${total.qualified} in target / ${total.discoveryHeld} discovery`} />
+      <Summary label="% in target" value={formatPct(qualificationRate(total))} detail={`${total.qualified} in target / ${total.discoveryHeld - total.discoveryUnrated} valutate`} />
       <Summary label="% chiusura" value={formatPct(winRate(total))} detail={`${total.won} vinte / ${total.proposals} proposte`} />
       <Summary label="CR" value={formatPct(closeRate(total))} detail={`${total.won} vinte / ${total.demoHeld + total.demoClientHeld} closing svolte`} />
       <Summary label="VAL TOT" value={eur(total.contractValue)} detail={`${total.won} vendite vinte`} />
@@ -405,7 +422,12 @@ export default function Kpi({ client, meName, admin, headerTools }: { client: Cl
     {googleSalesError && <div className="notice err" role="alert">{googleSalesError}</div>}
     <p className="muted">Le call Google entrano nei risultati solo dopo la classificazione commerciale. Le vendite esterne concluse contano alla data della call; gli incassi alla data effettiva di pagamento. Discovery → closing richiede un percorso CRM tracciato. Il Resoconto giornaliero parte dagli stessi numeri con i filtri Tutto il team, tutte le origini e tutti i canali. {origin !== 'all' && 'I costi non sono attribuiti per origine: consulta Tutte le vendite per gli indicatori di costo.'}</p>
     <section className="kpi-evidence-links" aria-label="Verifica le prenotazioni"><button className="btn" onClick={() => setDetail("discovery")}>Discovery prenotate · {total.discoveryBooked} ↗</button><button className="btn" onClick={() => setDetail("closing")}>Closing prenotate · {total.demoBooked + total.demoClientBooked} ↗</button><small>Apri un numero per vedere le registrazioni conteggiate, con gli stessi filtri del report.</small></section>
-    {detail && <div className="overlay" onClick={() => setDetail(null)}><section className="modal kpi-evidence-modal" role="dialog" aria-modal="true" aria-label="Dettaglio KPI" onClick={e => e.stopPropagation()}><header><div><h3>{({discovery:"Discovery prenotate",closing:"Closing prenotate",held:"Call svolte",cash:"Incassi registrati"})[detail]}</h3><p>{range.from.split("-").reverse().join("/")} → {range.to.split("-").reverse().join("/")} · {seller === "all" ? "Tutto il team" : seller} · {channel === "all" ? "Tutti i canali" : channel}</p></div><button className="btn" aria-label="Chiudi dettaglio" onClick={() => setDetail(null)}>×</button></header><div className="content"><p>{detail === "cash" ? eur(evidence.filter(e => e.kind === detail).reduce((sum,e)=>sum+(e.value || 0),0)) : `${evidence.filter(e=>e.kind===detail).length} registrazioni`} · Date Europe/Rome</p>{evidence.filter(e=>e.kind===detail).sort((a,b)=>b.at.localeCompare(a.at)).map(e=><article className="kpi-evidence-row" key={e.id}><b>{e.leadId ? leadById.get(e.leadId)?.name || "Lead non disponibile" : "Senza lead collegato"}{e.value !== undefined ? ` · ${eur(e.value)}` : ""}</b><span>{new Date(e.at).toLocaleString("it-IT",{timeZone:"Europe/Rome"})} · {e.owner || "Non assegnato"}</span>{e.scheduled && <small>Appuntamento: {new Date(e.scheduled).toLocaleString("it-IT",{timeZone:"Europe/Rome"})}</small>}<small>{e.label}</small></article>)}{!evidence.some(e=>e.kind===detail) && <p>Nessuna registrazione nel periodo e nei filtri selezionati.</p>}</div></section></div>}
+    {detail && <div className="overlay" onClick={() => setDetail(null)}><section className="modal kpi-evidence-modal" role="dialog" aria-modal="true" aria-label="Dettaglio KPI" onClick={e => e.stopPropagation()}><header><div><h3>{({discovery:"Discovery prenotate",closing:"Closing prenotate",held:"Call svolte",cash:"Incassi registrati"})[detail]}</h3><p>{range.from.split("-").reverse().join("/")} → {range.to.split("-").reverse().join("/")} · {seller === "all" ? "Tutto il team" : seller} · {channel === "all" ? "Tutti i canali" : channel}</p></div><button className="btn" aria-label="Chiudi dettaglio" onClick={() => setDetail(null)}>×</button></header><div className="content"><p>{detail === "cash" ? eur(evidence.filter(e => e.kind === detail).reduce((sum,e)=>sum+(e.value || 0),0)) : `${evidence.filter(e=>e.kind===detail).length} registrazioni`} · Date Europe/Rome</p>{evidence.filter(e=>e.kind===detail).sort((a,b)=>b.at.localeCompare(a.at)).map(e=>{
+      const match = e.event ? byEvent.get(e.event) : undefined;
+      const call = match && match.leadId === e.leadId && Date.parse(match.at) === Date.parse(e.scheduled || e.at) ? match : null;
+      return <article className="kpi-evidence-row" key={e.id}><b>{e.leadId ? leadById.get(e.leadId)?.name || "Lead non disponibile" : "Senza lead collegato"}{e.value !== undefined ? ` · ${eur(e.value)}` : ""}</b><span>{new Date(e.at).toLocaleString("it-IT",{timeZone:"Europe/Rome"})} · {e.owner || "Non assegnato"}</span>{e.scheduled && <small>Appuntamento: {new Date(e.scheduled).toLocaleString("it-IT",{timeZone:"Europe/Rome"})}</small>}<small>{e.label}{call?.setter && " · Fissata da " + call.setter}</small>
+      {call?.url && <a className="fathom-open" href={call.url} target="_blank" rel="noopener noreferrer">Apri in Fathom ↗</a>}
+      </article>})}{!evidence.some(e=>e.kind===detail) && <p>Nessuna registrazione nel periodo e nei filtri selezionati.</p>}</div></section></div>}
     <section className="panel kpi-forecast-panel">
       <header className="kpi-forecast-header">
         <div><span className="eyebrow">PROSPETTO FUTURO</span><h2>Call in programma</h2><p>Solo appuntamenti commerciali ancora da svolgere. Questo blocco non entra nei calcoli delle KPI consuntive.</p></div>
@@ -589,7 +611,7 @@ function OutreachModal({ client, meName, admin, sellers, instantlyActive, onClos
   return <div className="overlay" onClick={onClose}><div className="modal kpi-cost-modal" onClick={(event) => event.stopPropagation()}>
     <header><div><h3>Registra outreach giornaliero</h3><p>Una sola riga per data, canale e responsabile: risalvando la stessa combinazione il valore viene sostituito, non sommato. Scrivi 0 per cancellare un dato.</p></div><button className="x" onClick={onClose}>×</button></header>
     <div className="content">
-      {error && <div className="notice err">{error}</div>}
+    {error && <div className="notice err">{error}</div>}
       {channel === "instantly" && instantlyActive && <div className="notice warn">Il webhook Instantly risulta attivo: gli invii arrivano già da soli. Inserirli anche a mano li conterebbe due volte.</div>}
       <div className="modal-row">
         <div className="field"><label>Canale</label><select value={channel} onChange={(event) => setChannel(event.target.value as "instantly" | "dm")}><option value="dm">DM</option><option value="instantly">Instantly · {instantlyActive ? "webhook attivo" : "recupero manuale"}</option></select></div>
@@ -626,7 +648,7 @@ function CostModal({ client, meName, sellers, onClose, onSaved }: { client: Clie
   return <div className="overlay" onClick={onClose}><div className="modal kpi-cost-modal" onClick={(event) => event.stopPropagation()}>
     <header><div><h3>Registra costo outreach</h3><p>Serve per CPL, costo per discovery, CAC e ROI.</p></div><button className="x" onClick={onClose}>×</button></header>
     <div className="content">
-      {error && <div className="notice err">{error}</div>}
+    {error && <div className="notice err">{error}</div>}
       <div className="field"><label>Tipo di costo</label><select value={type} onChange={(event) => setType(event.target.value as SalesCost["cost_type"])}><option value="instantly">Instantly / email</option><option value="dm_tools">Strumenti DM</option><option value="personnel">Personale outreach</option><option value="other">Altro</option></select></div>
       <div className="modal-row">
         <div className="field"><label>Importo (€)</label><input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>

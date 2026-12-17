@@ -1,3 +1,4 @@
+import { applyPresence, loadFathomMetrics } from "./fathomMetrics";
 import { supabase } from "./supabaseClient";
 import { loadGoogleSales } from "./googleSalesData";
 import { loadAppointmentRows } from "./appointmentWork";
@@ -38,16 +39,20 @@ export async function loadSalesKpiSources(clientId: string) {
   };
 }
 
-export async function loadDailyReportSuggestion(clientId: string, day: string) {
+export async function loadDailyReportSuggestion(clientId: string, day: string, warn?: (message: string) => void) {
   const sources = await loadSalesKpiSources(clientId);
   if (!sources.activities.data || !sources.outreach.data || !sources.revenue.data || !sources.standalone.data || sources.google.error) {
     throw new Error("Una fonte di KPI vendite è indisponibile.");
   }
+  const result = await loadFathomMetrics({clientId,range:{from:day,to:day},sales:sources.google.data}, AbortSignal.timeout(16000))
+    .catch(() => ({ partial: true, matches: [] }));
+  if (result.partial) warn?.("Fathom non ha verificato tutte le presenze. I dati del CRM restano disponibili.");
+  const { activities, google } = applyPresence(sources.activities.data, sources.google.data, result.matches);
   return suggestDailyReport(day, {
-    activities: sources.activities.data,
+    activities,
     outreach: sources.outreach.data,
     revenue: sources.revenue.data,
     standalone: sources.standalone.data,
-    externalSales: sources.google.data,
+    externalSales: google,
   });
 }

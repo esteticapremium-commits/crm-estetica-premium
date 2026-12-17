@@ -46,7 +46,7 @@ export default function DailySalesReportPage({clientId}:{clientId:string}) {
  useEffect(() => {
    let active = true;
    setSuggestion(null); setSuggestionError(""); setSuggestionLoading(true);
-   withTimeout(loadDailyReportSuggestion(clientId, day), 25_000)
+   withTimeout(loadDailyReportSuggestion(clientId, day, warning => { if (active) setSuggestionError(warning); }), 25_000)
      .then(data => { if (active) setSuggestion(data); })
      .catch(() => { if (active) setSuggestionError("Dati CRM indisponibili. Puoi comunque compilare il resoconto."); })
      .finally(() => { if (active) setSuggestionLoading(false); });

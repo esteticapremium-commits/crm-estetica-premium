@@ -44,6 +44,7 @@ export interface DailyKpi {
   demoClientSameDay: number;
   // Svolti
   discoveryHeld: number;
+  discoveryUnrated: number;
   demoHeld: number;
   demoClientHeld: number;
   // Svolti che provengono da una prenotazione. Servono allo show-up: gli
@@ -96,7 +97,7 @@ const emptyDay = (day: string): DailyKpi => ({
   followUpBooked: 0, followUpScheduled: 0, followUpSameDay: 0, followUpHeld: 0, followUpHeldBooked: 0,
   discoveryBooked: 0, demoBooked: 0, demoClientBooked: 0, discoveryScheduled: 0, demoScheduled: 0, demoClientScheduled: 0,
   discoverySameDay: 0, demoSameDay: 0, demoClientSameDay: 0,
-  discoveryHeld: 0, demoHeld: 0, demoClientHeld: 0, discoveryHeldBooked: 0, demoHeldBooked: 0, demoClientHeldBooked: 0,
+  discoveryUnrated: 0, discoveryHeld: 0, demoHeld: 0, demoClientHeld: 0, discoveryHeldBooked: 0, demoHeldBooked: 0, demoClientHeldBooked: 0,
   discoveryLeads: 0, discoveryConvertedLeads: 0,
   noShow: 0, qualified: 0, proposals: 0, won: 0,
   renewals: 0, upsells: 0, collectedNew: 0, collectedRenewal: 0, collectedUpsell: 0, contractValue: 0, costs: 0,
@@ -107,9 +108,8 @@ export const sumRows = (rows: DailyKpi[]) => rows.reduce((total, row) => {
   return total;
 }, emptyDay("totale"));
 
-// Una discovery è "svolta" solo se il venditore ha dichiarato se il prospect è
-// in target o no. Un generico "svolta" non la rende mai qualificata.
-export const isHeldDiscovery = (outcome?: string | null) => outcome === "qualified" || outcome === "not_qualified";
+// La presenza rilevata da Fathom non implica alcuna qualifica commerciale.
+export const isHeldDiscovery = (outcome?: string | null) => outcome === "qualified" || outcome === "not_qualified" || outcome === "fathom_attended";
 
 // Lo storico precedente al tracciamento strutturato non ha event_type: quelle
 // righe si riconoscono da activity_type e dall'esito scritto in italiano.
@@ -141,7 +141,7 @@ function standaloneAppointmentMetrics(task: SalesTask, day: string, now = Date.n
 }
 
 export type EvidenceKind = "discovery" | "closing" | "held" | "cash";
-type Evidence = { id: string; kind: EvidenceKind; leadId: string | null; at: string; scheduled?: string | null; owner: string | null; value?: number; label: string };
+type Evidence = { event?: string; id: string; kind: EvidenceKind; leadId: string | null; at: string; scheduled?: string | null; owner: string | null; value?: number; label: string };
 
 export interface SalesKpiInputs {
   activities: LeadActivity[];
@@ -388,6 +388,7 @@ export function calculateKpiRows({
       }
       if (type !== "setting_call" && isHeldDiscovery(outcome)) {
         row.discoveryHeld += 1;
+        if (outcome === "fathom_attended") row.discoveryUnrated += 1;
         if (fromAppointment) row.discoveryHeldBooked += 1;
         if (sameDay) row.discoverySameDay += 1;
         const leadTimes = heldDiscoveryByDay.get(day) || new Map<string, string>();
@@ -400,7 +401,7 @@ export function calculateKpiRows({
       if (outcome === "no_answer" && fromAppointment && type !== "setting_call") row.noShow += 1;
     }
 
-    const proof = {id:activity.id,leadId:activity.lead_id,at:eventAt,scheduled:activity.scheduled_at,owner:activityOwner(activity) || null,label:activity.outcome || "Prenotazione"};
+    const proof = {id:activity.id,event:fromAppointment ? "crm-" + taskIdOf(activity) : undefined,leadId:activity.lead_id,at:eventAt,scheduled:activity.scheduled_at,owner:activityOwner(activity) || null,label:activity.outcome === "fathom_attended" ? "Fathom · presenza rilevata" : activity.outcome || "Prenotazione"};
     if (isBookingActivity(activity)) { row.discoveryBooked += 1; evidence.push({...proof,kind:"discovery"}); }
     if (type === "demo_booked") evidence.push({...proof,kind:"closing"});
     if ((type !== "setting_call" && isCallActivity(activity) && isHeldDiscovery(outcome)) || (type === "demo_call" && isHeldClosing(outcome))) evidence.push({...proof,kind:"held"});
@@ -499,9 +500,9 @@ export function calculateKpiRows({
         (row[key as keyof Omit<DailyKpi, 'day'>] as number) += value;
       });
     }
-    const proof = {id:sale.id, leadId:sale.lead_id, owner:sale.assigned_to, label:`Google · ${sale.contact_name} · ${sale.appointment_type === 'follow_up' ? 'Follow-up post closing · ' : ''}${saleStatus(sale)}`};
+    const proof = {id:sale.id, event:"google-" + sale.google_event_id, leadId:sale.lead_id, owner:sale.assigned_to, label:`Google · ${sale.contact_name} · ${sale.appointment_type === 'follow_up' ? 'Follow-up post closing · ' : ''}${saleStatus(sale)}`};
     if (sale.appointment_type !== 'follow_up' && bookingDay && inRange(bookingDay)) evidence.push({...proof,kind:sale.appointment_type === 'discovery' ? 'discovery' : 'closing',at:sale.booked_at!,scheduled:sale.starts_at});
-    if (inRange(eventDay) && saleHeld(sale)) evidence.push({...proof,id:`${sale.id}:held`,kind:'held',at:sale.starts_at});
+    if (inRange(eventDay) && (saleHeld(sale) || sale.fathomMinutes)) evidence.push({...proof,label:sale.fathomMinutes ? "Fathom · presenza rilevata" : proof.label,id:`${sale.id}:held`,kind:'held',at:sale.starts_at});
   });
 
   costs.forEach((entry) => {

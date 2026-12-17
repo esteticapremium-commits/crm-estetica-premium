@@ -2,6 +2,8 @@ import type { GoogleEvent } from './calendarGoogle';
 
 export type GoogleSaleOutcome = 'excluded' | 'pending' | 'won' | 'follow_up' | 'lost' | 'no_show' | 'rescheduled' | 'closing_booked';
 export interface GoogleSale {
+  /** Solo in memoria nei KPI, mai salvato come esito. */
+  fathomMinutes?: number;
   id: string; client_id: string; owner_id: string; assigned_to: string;
   google_key: string; google_event_id: string; title: string; contact_name: string;
   starts_at: string; booked_at: string | null; lead_id: string | null;
@@ -47,7 +49,7 @@ export function validateGoogleSale(sale: Pick<GoogleSale, 'contact_name' | 'star
   return null;
 }
 
-/** Counts only explicit outcomes. Missing outcomes never become attended calls or losses. */
+/** Una presenza verificata non equivale a una vendita o a un esito negativo. */
 export function googleSaleMetrics(sale: GoogleSale, day: string, now = new Date()) {
   const romeDay = (at: string) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' });
   const result: Record<string, number> = {};
@@ -57,6 +59,11 @@ export function googleSaleMetrics(sale: GoogleSale, day: string, now = new Date(
   if (sale.booked_at && romeDay(sale.booked_at) === day) add(`${prefix}Booked`);
   if (sale.outcome === 'excluded' || romeDay(sale.starts_at) !== day) return result;
   if (sale.outcome !== 'rescheduled' && (sale.outcome === 'no_show' || new Date(sale.starts_at) <= now)) add(`${prefix}Scheduled`);
+  if (sale.outcome === "pending" && sale.appointment_type === "discovery" && sale.fathomMinutes && new Date(sale.starts_at) <= now) {
+    add("discoveryHeld"); add("discoveryHeldBooked"); add("discoveryUnrated");
+    result.callMinutes = sale.fathomMinutes;
+    if (sale.booked_at && romeDay(sale.booked_at) === day) add("discoverySameDay");
+  }
   if (saleHeld(sale)) {
     add(`${prefix}Held`); add(`${prefix}HeldBooked`);
     if (sale.booked_at && romeDay(sale.booked_at) === day) add(`${prefix}SameDay`);

@@ -1,3 +1,4 @@
+import { useFathomMetrics } from "../fathomMetrics";
 import GoogleSaleModal from "../GoogleSaleModal";
 import { appointmentRows } from "../leadAppointments";
 import { moveGoogleAppointment } from "../googleAppointmentEdit";
@@ -424,6 +425,16 @@ export default function LeadModal({
   const pendingSetting = activeAppointments.find(task => task.appointment_type === "setting");
   const settingDue = pendingSetting && awaitingOutcome(pendingSetting);
   const { active: visits, history: past } = appointmentRows(appointments, googleAppointments);
+  const historyDays = [...visits, ...past].filter(v => Date.parse(v.at) <= Date.now()).map(v => romeDay(v.at)).sort();
+  const fathom = useFathomMetrics(admin && !!lead && appointmentsReady && historyDays.length > 0, {
+    clientId: lead?.client_id || "", leadId: lead?.id, sales: googleAppointments, range: { from:historyDays[0], to:historyDays[historyDays.length - 1] },
+  });
+  const recordingLink = (event: string) => {
+    const call = fathom?.matches.find(c => c.leadId === lead?.id && c.event === event);
+    return call?.url && <a className="fathom-open" href={call.url} target="_blank" rel="noopener noreferrer">
+      Apri in Fathom ↗
+    </a>;
+  };
   const visitBusy = busy || !!appointmentDraft || !!booking || !!movingSale || !appointmentsReady;
   const hasDiscovery = visits.some(v => v.type === "discovery");
   const hasClosing = visits.some(v => v.type === "demo");
@@ -1295,7 +1306,9 @@ export default function LeadModal({
               {appointmentsReady && !visits.length && !past.length && <p>Nessun appuntamento da svolgere.</p>}
               {visits.map(({ row, id, type, at, host, attempt }) => (
                 <div className="lead-appointment-overview-row" key={id}>
-                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]}{attempt > 1 ? ` · ${attempt}ª prenotazione` : ""}</strong><small>{appointmentStamp(at)} · {host}</small></span>
+                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]}{attempt > 1 ? ` · ${attempt}ª prenotazione` : ""}</strong><small>{appointmentStamp(at)} · {host}</small>
+                    {recordingLink(row.source === "crm" ? "crm-" + row.task.id : "google-" + row.sale.google_event_id)}
+                  </span>
                   <div className="lead-appointment-actions">
                     <button type="button" className="btn small" disabled={visitBusy} onClick={() => {
                       if (row.source === "crm") return openAppointmentDraft(row.task, "edit");
@@ -1324,7 +1337,9 @@ export default function LeadModal({
                 const result = type === "setting" && recordedOutcome === "no_answer"
                   ? "Non risponde" : recordedOutcome ? appointmentOutcomeLabel[recordedOutcome as AppointmentOutcome] : label;
                 return <div className="lead-appointment-overview-row past" key={id}>
-                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]} · {result || (task?.appointment_status === "no_show" ? "No-show" : "Svolta")}</strong><small>{appointmentStamp(outcome?.scheduled_at || at)} · {host}</small></span>
+                  <span><strong>{type === "follow_up" ? "Follow-up" : APPOINTMENT_SHORT_LABELS[type]} · {result || (task?.appointment_status === "no_show" ? "No-show" : "Svolta")}</strong><small>{appointmentStamp(outcome?.scheduled_at || at)} · {host}</small>
+                    {recordingLink(row.source === "crm" ? "crm-" + row.task.id : "google-" + row.sale.google_event_id)}
+                  </span>
                   <div className="lead-appointment-actions">
                     {canRebook && type !== "follow_up" && <button type="button" className="btn small primary" disabled={visitBusy}
                       onClick={() => prepareAppointment(type, task && outcome?.event_key === outcomeKey(task.id) ? outcome.event_key : undefined)}>Riprenota</button>}

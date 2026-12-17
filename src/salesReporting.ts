@@ -23,7 +23,7 @@ export function linkedAppointmentRates(
   const within = (at: string) => { const day = romeDay(at); return day >= from && day <= to; };
   const appointmentAt = (row: LeadActivity) => row.details?.task_id && row.scheduled_at ? row.scheduled_at : activityTimestamp(row);
   const discoveries = activities.filter(row => row.event_type === "discovery_call" &&
-    ["qualified", "not_qualified"].includes(row.outcome || "") && row.call_type !== "client" && within(appointmentAt(row)));
+    ["qualified", "not_qualified", "fathom_attended"].includes(row.outcome || "") && row.call_type !== "client" && within(appointmentAt(row)));
   const demos = activities.filter(row => row.event_type === "demo_call" && isHeldClosing(row.outcome) &&
     row.call_type !== "client" && within(appointmentAt(row)));
   const replies = outreach.filter(row => row.event_type === "reply" && within(row.occurred_at));
@@ -58,7 +58,7 @@ export function linkedAppointmentRates(
     const demo = payment.sale_appointment_id ? demoByTask.get(payment.sale_appointment_id) : undefined;
     if (demo && payment.lead_id === demo.lead_id && Date.parse(payment.occurred_at) >= Date.parse(appointmentAt(demo))) countedDemos.add(demo.id);
   }
-  const externalHeld = google.filter(row => row.revenue_type === "new" && within(row.starts_at) && ["won", "lost", "follow_up"].includes(row.outcome));
+  const externalHeld = google.filter(row => row.revenue_type === "new" && within(row.starts_at) && (row.fathomMinutes || ["won", "lost", "follow_up"].includes(row.outcome)));
   const externalDemos = externalHeld.filter(row => row.appointment_type === "demo");
   const externalPaid = externalDemos.filter(row =>
     row.outcome === "won" && Number(row.collected_amount) > 0 &&
