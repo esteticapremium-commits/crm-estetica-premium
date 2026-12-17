@@ -70,3 +70,26 @@ test("la pipeline setting conta solo i tentativi consecutivi, con precedenza all
   assert.equal(settingColumn({ ...row, callback_at: "2026-12-23" }), "follow_up");
   for (const state of ["new", "not_interested", "booked"]) assert.equal(settingColumn({ ...row, state }), state);
 });
+
+const { settingMove, settingBoardColumns } = load("src/setterQueue.ts", { "./dates": load("src/dates.ts") });
+test("Sposta e trascina condividono le stesse fasi e non prenotano direttamente una discovery", () => {
+  const fresh = lead("new", {last_outcome:null});
+  for (const stage of ["follow_up", "not_interested"]) {
+    assert.equal(settingMove(fresh,stage).state,stage);
+    assert.equal(settingMove(lead(stage),"new").state,"new");
+  }
+  assert.equal(settingMove(fresh, "new").kind, "blocked");
+  assert.equal(settingMove(fresh, "booked").action, "book");
+  assert.equal(settingMove(lead("not_interested"), "booked").kind, "blocked");
+  for (const [stage] of settingBoardColumns) assert.equal(settingMove(lead("booked"),stage).kind,"blocked");
+});
+test("Spostare in NO ANSWER chiede conferma del tentativo e rispetta la sequenza", () => {
+  const fresh = lead("new", {last_outcome:null});
+  assert.equal(settingMove(fresh,"first_attempts").action,"no_answer");
+  assert.equal(settingMove(fresh,"last_attempts").kind,"blocked");
+  const missed = lead("follow_up",{last_outcome:"no_answer", calls:Array(3).fill({outcome:"no_answer"})});
+  assert.equal(settingMove(missed,"last_attempts").action,"no_answer");
+  assert.equal(settingMove(missed,"follow_up").action,"answered");
+  assert.equal(settingMove(missed,"first_attempts").kind,"blocked");
+  assert.equal(settingMove(missed,"new").state,"new");
+});

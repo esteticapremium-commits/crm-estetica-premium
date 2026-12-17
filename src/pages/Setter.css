@@ -150,3 +150,40 @@
 .setter-page .discovery-selection { border-radius:12px; padding:10px; color:#186343; background:#eff9f3; }
 .setter-page .discovery-selection strong { font-size:16px; }
 .setter-page .discovery-times-header button, .setter-page .discovery-selection button { font-size:12px; padding-inline:9px; }
+
+.setter-page .setter-card-actions { display:flex; align-items:stretch; gap:6px; margin-top:10px; }
+.setter-page .setter-card-actions .btn { display:flex; align-items:center; justify-content:center; gap:4px; padding:6px 8px; min-height:40px; margin:0; font-size:12px; }
+.setter-page .setter-card-actions .setter-card-book { flex:1; width:auto; line-height:1.15; }
+.setter-page .setter-card-actions .setter-card-move { flex:none; cursor:grab; color:var(--ep-brand); }
+.setter-page .board .setter-card-move { touch-action:none; }
+.setter-page .setter-list .setter-card-move { cursor:pointer; }
+.setter-page .board .card { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; flex-shrink:0; }
+.theme-premium.platform-shell .setter-page .board[data-dragging="true"] { scroll-snap-type:none; }
+.setter-page .setter-drag-preview {
+  background:var(--ep-brand); color:white; padding:10px 12px; border-radius:12px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; box-shadow:var(--ep-shadow-lg);
+}
+.setter-page .setter-move-dialog .pipeline-view-content { display:grid; gap:8px; overflow-wrap:anywhere; }
+.setter-page .setter-move-dialog .pipeline-view-content > button {
+  display:grid; grid-template-columns:8px 1fr; align-items:center; align-content:center;
+  min-height:46px; gap:3px 9px; text-align:left; border-radius:12px;
+}
+.setter-page .setter-move-dialog small { grid-column:2; color:var(--ep-muted); font-size:11px; font-weight:500; white-space:normal; }
+.setter-page .setter-drop-targets { display:none; }
+@media (max-width:760px), (pointer:coarse) {
+  .setter-page .setter-card-actions .btn { min-height:44px; }
+  .setter-page .setter-drag-preview { opacity:.66; }
+  .setter-page .setter-drop-targets {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; position:fixed;
+    z-index:1100; inset:auto 8px max(8px, env(safe-area-inset-bottom)); max-width:540px; margin:auto;
+    padding:8px; background:var(--ep-surface); border:1px solid var(--ep-border); border-radius:16px;
+    box-shadow:var(--ep-shadow-lg); pointer-events:none;
+  }
+  .setter-page .setter-drop-targets[data-top="true"] { top:max(8px, env(safe-area-inset-top)); bottom:auto; }
+  .setter-page .setter-drop-targets > div {
+    display:grid; place-items:center; min-height:52px; text-align:center; font-size:11px; font-weight:750;
+    background:var(--ep-brand-faint); color:var(--ep-brand); border-radius:10px;
+  }
+  .setter-page .setter-drop-targets > [data-blocked="true"] { opacity:.46; }
+  .setter-page .setter-drop-targets > [data-over="true"][data-blocked="false"] { background:var(--ep-brand); color:white; }
+}

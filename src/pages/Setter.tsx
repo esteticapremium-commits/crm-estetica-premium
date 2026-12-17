@@ -1,7 +1,7 @@
 import { matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
 import { canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
-import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDraggable, useDroppable,
-  useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable,
+  useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { PipelineContact, stopDrag } from "../PipelineContact";
 import { LeadBookingForm } from "../AppointmentFields";
@@ -10,7 +10,7 @@ import { withTimeout } from "../async";
 import { leadSearchMatcher } from "../leadSearch";
 import { romeStamp, romeToday } from "../dates";
 import { reportRange } from "../dailySales";
-import { matchesSetterQueue, setterWorkQueue, settingBoardColumns as columns, settingColumn, missedAttempts, type SettingColumn, type SettingCall, type SetterQueueFilter, type SetterStage } from "../setterQueue";
+import { matchesSetterQueue, setterWorkQueue, settingBoardColumns as columns, settingColumn, settingMove, missedAttempts, type SettingColumn, type SettingCall, type SetterQueueFilter, type SetterStage } from "../setterQueue";
 import { supabase } from "../supabaseClient";
 import SetterInstructions from "./SetterInstructions";
 import SetterLeadNotes from "./SetterLeadNotes";
@@ -62,6 +62,19 @@ type SetterProps = { clientId: string } & (
   | { admin: true; monitorId: string; entries: SettingEntry[] }
 );
 
+// Prefer the actual finger or cursor over the card area, which may span two columns.
+const settingCollision: CollisionDetection = args => {
+  if (!args.pointerCoordinates) return rectIntersection(args);
+  const hits = pointerWithin(args);
+  const shortcut = hits.find(hit => hit.data?.droppableContainer.data.current?.shortcut);
+  if (shortcut) return [shortcut];
+  // Gaps between shortcuts must never send a card to the column behind them.
+  const panel = document.querySelector(".setter-drop-targets")?.getBoundingClientRect();
+  const { x, y } = args.pointerCoordinates;
+  if (panel?.width && x >= panel.left && x <= panel.right && y >= panel.top && y <= panel.bottom) return [];
+  return hits;
+};
+
 export default function Setter({ clientId, admin, monitorId, entries }: SetterProps) {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [lastUpdated, setLastUpdated] = useState(0);
@@ -77,11 +90,13 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
   const [search, setSearch] = useState("");
   const [activeLeadId, setActiveLeadId] = useState<string>();
   const [dragLead, setDragLead] = useState<SetterLead>();
+  const [targetsAtTop, setTargetsAtTop] = useState(false);
+  const [pickId, setPickId] = useState<string>();
   const [moving, setMoving] = useState(false);
   const [initialAction, setInitialAction] = useState<SetterAction | "">("");
   const movingRef = useRef(false);
   const dragSensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
     useSensor(KeyboardSensor),
   );
@@ -96,6 +111,7 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
   const { from, to } = dates;
   const now = lastUpdated || Date.now();
   const totals = loading ? undefined : workspace?.totals;
+  const pickedLead = pickId ? workspace?.queue.find(lead => lead.lead_id === pickId) : undefined;
   const activeLead = workspace?.queue.find(lead => lead.lead_id === activeLeadId);
 
   const load = useCallback(async (quiet = false) => {
@@ -165,46 +181,29 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
     setActiveLeadId(id);
   }
 
-  async function moveLead(event: DragEndEvent) {
-    setDragLead(undefined);
-    if (admin || movingRef.current || !event.over) return;
-    const lead = workspace?.queue.find(item => item.lead_id === event.active.id);
-    const target = event.over.data.current?.stage as SettingColumn | undefined;
-    if (!lead || !target || settingColumn(lead) === target || lead.state === "booked") return;
-    if (target === "first_attempts" || target === "last_attempts") {
-      const expected = missedAttempts(lead.calls) >= 3 ? "last_attempts" : "first_attempts";
-      if (target !== expected) return setError("La colonna dipende dai tentativi senza risposta registrati.");
-      openLead(lead.lead_id, "no_answer");
-      return;
-    }
-    if (target === "follow_up" && lead.last_outcome === "no_answer") {
-      openLead(lead.lead_id, "answered");
-      return;
-    }
-    if (target === "booked") {
-      if (lead.state === "not_interested") {
-        setError("Sposta prima il contatto tra quelli da lavorare per fissare una Discovery.");
-        return;
-      }
-      setError("");
-      openLead(lead.lead_id, "book");
-      return;
-    }
+  async function moveLead(id: string, target: SettingColumn) {
+    if (admin || movingRef.current) return;
+    const lead = workspace?.queue.find(item => item.lead_id === id);
+    if (!lead || settingColumn(lead) === target) return;
+    setError("");
+    setWorkFeedback("");
+    const move = settingMove(lead, target);
+    if (move.kind === "blocked") return setError(move.reason);
+    if (move.kind === "confirm") return openLead(id, move.action);
     movingRef.current = true;
     setMoving(true);
-    setError("");
     const originalStage = lead.state;
     const queueBefore = workspace?.queue ?? [];
     ++version.current;
     setWorkspace(current => current && { ...current, queue: [
-      { ...lead, state: target, callback_at: target === "follow_up" ? lead.callback_at : null },
+      { ...lead, state: move.state, callback_at: move.state === "follow_up" ? lead.callback_at : null },
       ...current.queue.filter(item => item.lead_id !== lead.lead_id),
     ] });
 
     try {
       const { error } = await withTimeout(supabase.rpc("move_setter_contact", {
         p_client_id: clientId, p_contact_id: lead.lead_id,
-        p_database_contact: Boolean(lead.database_contact), p_from: originalStage, p_to: target,
+        p_database_contact: Boolean(lead.database_contact), p_from: originalStage, p_to: move.state,
       }));
       if (error) throw error;
       setWorkFeedback(`${lead.name || "Lead"} · ${columns.find(([id]) => id === target)?.[1]}`);
@@ -222,6 +221,7 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
 
   function renderLeadCard(lead: SetterLead, draggable = false) {
     return <SetterCard key={lead.lead_id} lead={lead} admin={admin} now={now}
+      onMove={!admin && lead.state !== "booked" && !moving ? () => setPickId(lead.lead_id) : undefined}
       draggable={draggable && lead.state !== "booked" && !moving} onOpen={() => openLead(lead.lead_id)}
       onBook={!admin && canScheduleDiscovery(lead.state) ? () => openLead(lead.lead_id, "book") : undefined} />;
   }
@@ -290,19 +290,34 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
       {workspace && (list || priority ? <div className="setter-list">
         {!ordered.length && <p className="muted">Nessun lead in questa vista.</p>}
         {ordered.map(lead => renderLeadCard(lead))}
-      </div> : <DndContext sensors={dragSensors} onDragStart={event => {
+      </div> : <DndContext sensors={dragSensors} collisionDetection={settingCollision} onDragStart={event => {
+        const input = event.activatorEvent;
+        const y = "clientY" in input ? Number(input.clientY) : (input as TouchEvent).touches?.[0]?.clientY;
+        setTargetsAtTop(y > window.innerHeight / 2);
         setDragLead(workspace.queue.find(lead => lead.lead_id === event.active.id));
-      }} onDragEnd={event => void moveLead(event)} onDragCancel={() => setDragLead(undefined)}>
-        <div className="board" ref={board}>
+      }} onDragEnd={event => {
+        setDragLead(undefined);
+        const target = event.over?.data.current?.stage;
+        if (target) void moveLead(String(event.active.id), target);
+      }} onDragCancel={() => setDragLead(undefined)}>
+        <div className="board" ref={board} data-dragging={!!dragLead}>
           {grouped.map(({ id, title, color, leads }) => <SetterDropColumn key={id} stage={id} title={title}
             color={color} count={leads.length} disabled={admin || moving}>
             {leads.map(lead => renderLeadCard(lead, !admin))}
           </SetterDropColumn>)}
         </div>
-        <DragOverlay>{dragLead && <div className="card">{dragLead.name || "Lead senza nome"}</div>}</DragOverlay>
+        {dragLead && <div className="setter-drop-targets" data-top={targetsAtTop} aria-hidden="true">
+          {columns.map(([stage, title]) => <SetterDropTarget key={stage} stage={stage} title={title}
+            blocked={settingMove(dragLead, stage).kind === "blocked"} />)}
+        </div>}
+        <DragOverlay dropAnimation={null} style={{ pointerEvents: "none" }}>
+          {dragLead && <div className="setter-drag-preview">{dragLead.name || "Lead senza nome"}</div>}
+        </DragOverlay>
       </DndContext>)}
     </div>
     {metrics}
+    {!admin && pickedLead && <SetterMoveDialog lead={pickedLead} onClose={() => setPickId(undefined)}
+      onChoose={target => { setPickId(undefined); void moveLead(pickedLead.lead_id, target); }} />}
     {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} feedback={workFeedback} initialAction={initialAction}
       index={index} total={navigation.length} onNavigate={pos => {
         setWorkFeedback(""); setInitialAction(""); setActiveLeadId(navigation[pos]);
@@ -337,12 +352,43 @@ function CalendarIcon() {
   </svg>;
 }
 
-function SetterCard({ lead, admin, now, draggable, onOpen, onBook }: {
-  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void; onBook?: () => void;
+function SetterMoveDialog({ lead, onChoose, onClose }: {
+  lead: SetterLead; onChoose: (stage: SettingColumn) => void; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="pipeline-view-dialog setter-move-dialog" onClose={onClose} aria-label="Sposta lead">
+    <header><h2>Sposta lead</h2><button className="btn small" type="button" onClick={onClose}>Annulla</button></header>
+    <div className="pipeline-view-content">
+      <strong>{lead.name || "Lead senza nome"}</strong>
+      {columns.map(([id, title, color]) => {
+        const move = settingMove(lead, id);
+        return <button key={id} type="button" className="btn" disabled={move.kind === "blocked"} onClick={() => onChoose(id)}>
+          <span className="col-dot" style={{ background: color }} />{title}
+          {move.kind === "blocked" && <small>{move.reason}</small>}
+          {move.kind === "confirm" && <small>{{ book: "Scegli data e ora", no_answer: "Conferma il tentativo", answered: "Fissa un richiamo" }[move.action]}</small>}
+        </button>;
+      })}
+    </div>
+  </dialog>;
+}
+
+function SetterDropTarget({ stage, title, blocked }: { stage: SettingColumn; title: string; blocked: boolean }) {
+  // Register even a blocked shortcut to prevent drops reaching a column underneath.
+  const { setNodeRef, isOver } = useDroppable({ id: "quick-" + stage, data: { stage, shortcut: true } });
+  return <div ref={setNodeRef} data-over={isOver} data-blocked={blocked}>{title}</div>;
+}
+
+function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook }: {
+  lead: SetterLead; admin: boolean; now: number; draggable: boolean; onOpen: () => void; onMove?: () => void; onBook?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.lead_id, disabled: !draggable });
   return <div ref={setNodeRef} className={"card" + (isDragging ? " dragging" : "")}
     {...(draggable ? { ...listeners, ...attributes } : { role: "button", tabIndex: 0 })}
+    onPointerDown={event => {
+      // Scroll freely on the card. Only the handle captures a touch immediately.
+      if (draggable && event.pointerType !== "touch") listeners?.onPointerDown?.(event);
+    }}
     onClick={onOpen} onKeyDown={event => {
       if (event.key === "Enter") onOpen();
       else if (draggable) listeners?.onKeyDown?.(event);
@@ -363,9 +409,19 @@ function SetterCard({ lead, admin, now, draggable, onOpen, onBook }: {
       {lead.note && <span className="chip note">Nota</span>}
       <span className="chip setter-list-stage">{stageLabel(lead)}</span>
     </div>
-    {onBook && <button {...stopDrag} className="btn small setter-card-book" type="button" aria-haspopup="dialog"
-      aria-label={`Prenota discovery con ${lead.name || lead.phone || "questo lead"}`}
-      onClick={e => {e.stopPropagation(); onBook();}}><CalendarIcon/> Prenota discovery</button>}
+    {(onMove || onBook) && <div className="setter-card-actions">
+      {onMove && <button className="btn small setter-card-move" type="button" aria-haspopup="dialog"
+        aria-label={`Sposta ${lead.name || lead.phone || "lead"}`} title={draggable ? "Trascina o tocca per scegliere la fase" : "Scegli la fase"}
+        {...stopDrag} onPointerDown={event => { event.stopPropagation(); if (draggable) listeners?.onPointerDown?.(event); }}
+        onClick={event => { event.stopPropagation(); onMove(); }}>
+        {draggable && <svg viewBox="0 0 16 24" width="14" height="20" aria-hidden="true" fill="currentColor">
+          {[5,12,19].map(y => <g key={y}><circle cx="4" cy={y} r="1.8"/><circle cx="11" cy={y} r="1.8"/></g>)}
+        </svg>}Sposta
+      </button>}
+      {onBook && <button {...stopDrag} className="btn small setter-card-book" type="button" aria-haspopup="dialog"
+        aria-label={`Prenota discovery con ${lead.name || lead.phone || "questo lead"}`}
+        onClick={e => {e.stopPropagation(); onBook();}}><CalendarIcon/> Prenota discovery</button>}
+    </div>}
   </div>;
 }
 
@@ -374,9 +430,9 @@ function SetterDropColumn({ stage, title, color, count, disabled, children }: {
   disabled: boolean; children: React.ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage, data: { stage }, disabled });
-  return <div className={"column" + (isOver ? " drop-hint" : "")} id={`setter-column-${stage}`} aria-label={title}>
+  return <div ref={setNodeRef} className={"column" + (isOver ? " drop-hint" : "")} id={`setter-column-${stage}`} aria-label={title}>
     <div className="col-head"><span className="col-dot" style={{ background: color }}/>{title}<span className="col-count">{count}</span></div>
-    <div className="col-body" ref={setNodeRef}>{children}</div>
+    <div className="col-body">{children}</div>
   </div>;
 }
 

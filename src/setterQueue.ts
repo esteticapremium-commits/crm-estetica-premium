@@ -80,3 +80,28 @@ export function settingColumn(lead: QueueEntry & { calls?: SettingCall[]; last_o
   if (lead.state !== "follow_up" || lead.callback_at || lead.last_outcome !== "no_answer") return lead.state;
   return missedAttempts(lead.calls) >= 4 ? "last_attempts" : "first_attempts";
 }
+
+type MovableLead = Parameters<typeof settingColumn>[0];
+export type SettingMove =
+  | { kind: "blocked"; reason: string }
+  | { kind: "confirm"; action: "no_answer" | "answered" | "book" }
+  | { kind: "move"; state: Exclude<SetterStage, "booked"> };
+
+// Both a drop and the accessible stage picker must preserve call counts and the sales handoff.
+export function settingMove(lead: MovableLead, target: SettingColumn): SettingMove {
+  if (lead.state === "booked") return { kind: "blocked", reason: "Discovery già prenotata" };
+  if (settingColumn(lead) === target) return { kind: "blocked", reason: "Fase attuale" };
+  if (target === "first_attempts" || target === "last_attempts") {
+    const expected = missedAttempts(lead.calls) >= 3 ? "last_attempts" : "first_attempts";
+    if (target !== expected) return { kind: "blocked", reason: expected === "first_attempts"
+      ? "Disponibile dopo 3 tentativi senza risposta" : "Prosegui in NO ANSWER 4-5" };
+    return { kind: "confirm", action: "no_answer" };
+  }
+  if (target === "booked") return lead.state === "not_interested"
+    ? { kind: "blocked", reason: "Riporta il lead in SETTING prima di prenotare" }
+    : { kind: "confirm", action: "book" };
+  if (target === "follow_up" && lead.last_outcome === "no_answer") {
+    return { kind: "confirm", action: "answered" };
+  }
+  return { kind: "move", state: target };
+}
