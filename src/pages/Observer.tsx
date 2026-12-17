@@ -16,11 +16,11 @@ type Board = {
     created_at: string;
   }[];
 };
-type Slot = Pick<DisplayEvent, "at" | "endAt" | "title" | "allDay" | "state" | "badge"> & { type?: string; detail?: string };
+type Slot = Pick<DisplayEvent, "at" | "endAt" | "title" | "allDay" | "state" | "badge"> & { type?: string; detail?: string; noteRef?: string };
 type Schedule = { events: Slot[]; googleAvailable: boolean };
 type View = "pipeline" | "calendar";
 
-async function read(credentials: Credentials, view: View, day?: string) {
+async function read(credentials: Credentials, view: View | "appointment_notes", day?: string, noteRef?: string) {
   const response = await fetch(SUPABASE_URL + "/functions/v1/owner-observer", {
     method: "POST",
     cache: "no-store",
@@ -31,7 +31,7 @@ async function read(credentials: Credentials, view: View, day?: string) {
       apikey: SUPABASE_ANON_KEY,
       Authorization: "Bearer " + SUPABASE_ANON_KEY,
     },
-    body: JSON.stringify({ ...credentials, view, day }),
+    body: JSON.stringify({ ...credentials, view, day, noteRef }),
     signal: AbortSignal.timeout(20000),
   });
   if (response.status === 403) return null;
@@ -115,6 +115,44 @@ export default function Observer() {
   );
 }
 
+function ObserverNotes({ credentials, day, slot, onRevoked }: {
+  credentials: Credentials; day: string; slot: Slot; onRevoked: () => void;
+}) {
+  const [notes, setNotes] = useState<string[]>();
+  const [failed, setFailed] = useState(false);
+  const [revision, retry] = useState(0);
+  const revoke = useRef(onRevoked);
+  revoke.current = onRevoked;
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    read(credentials, "appointment_notes", day, slot.noteRef).then(result => {
+      if (!current) return;
+      if (!result) return revoke.current();
+      if (!Array.isArray(result.notes)) throw new Error();
+      setNotes(result.notes);
+    }).catch(() => { if (current) { setFailed(true); setNotes(undefined); } });
+    return () => { current = false; };
+  }, [credentials, day, slot, revision]);
+
+  const previous = slot.type === "Discovery" ? "Setting" : slot.type === "Demo" ? "Discovery" : "";
+  const featured = previous && notes?.find(note => note.includes(" — [" + previous + " · "));
+  const first = featured || notes?.[0];
+  const rest = notes?.filter((_, i) => i !== notes.indexOf(first || ""));
+  return <section className="call-notes" aria-label="Note del lead">
+    <div className="call-notes-bar"><strong>Note del lead</strong><small>Sola lettura</small></div>
+    {failed ? <div role="alert">Note non disponibili. <button type="button" className="btn small"
+      onClick={() => retry(n => n + 1)}>Riprova</button></div>
+      : !notes ? <small role="status">Caricamento note…</small>
+      : !first ? <small>Nessuna nota per questo lead.</small>
+      : <div className="call-note-list" tabIndex={0}>
+          <p>{first}</p>
+          {!!rest?.length && <details><summary>Altre note ({rest.length})</summary>
+            {rest.map((note, i) => <p key={i}>{note}</p>)}</details>}
+        </div>}
+  </section>;
+}
+
 function Workspace(
   { credentials, initial, onExit }: { credentials: Credentials; initial: Board; onExit: (message: string) => void },
 ) {
@@ -145,7 +183,8 @@ function Workspace(
         if (tab === "calendar") {
           setSchedule(result);
           setSelected(prev => prev && (result as Schedule).events.find(
-            slot => slot.at === prev.at && slot.title === prev.title && slot.endAt === prev.endAt
+            slot => prev.noteRef ? slot.noteRef === prev.noteRef : !slot.noteRef &&
+              slot.at === prev.at && slot.title === prev.title && slot.endAt === prev.endAt
           ));
         }
         else setBoard(result);
@@ -289,6 +328,8 @@ function Workspace(
                       ? titleDate(selected.at) + " · Tutto il giorno"
                       : romeStamp(selected.at) + " – " + romeStamp(selected.endAt).slice(-5)}
                   </p>
+                  {selected.noteRef && <ObserverNotes key={selected.noteRef} slot={selected} credentials={credentials}
+                    day={start} onRevoked={() => exit.current("Accesso revocato o non più valido.")} />}
                   <button className="btn" onClick={() => setSelected(undefined)}>Chiudi</button>
                 </section>
               </div>

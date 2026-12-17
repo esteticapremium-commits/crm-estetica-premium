@@ -46,12 +46,18 @@ async function rows<T>(
   throw Error("Risultati incompleti");
 }
 
+// Scope this extra permission to the existing observer, including after future invitations.
+const NOTES_OBSERVER = "ae27b04e4c7b54c7f8190a7b69f155db1f90fd55900e8b5a38a09ae8045b52bc";
+async function digestOf(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, "0")).join("");
+}
+
 async function authorized(email: string, password: string) {
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+$/.test(email) || email.length > 254 || !/^[A-Za-z0-9_-]{32}$/.test(password)) {
     return false;
   }
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
-  const digest = Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join("");
+  const digest = await digestOf(password);
   const [grant] = await rows<{ key_digest: string }>("owner_observers", "key_digest", {
     owner_id: "eq." + OWNER,
     client_id: "eq." + CLIENT,
@@ -92,6 +98,7 @@ type GoogleItem = {
   end?: { dateTime?: string; date?: string };
 };
 type Task = {
+  id: string;
   title: string;
   due_at: string;
   duration_minutes: number | null;
@@ -104,7 +111,7 @@ type Task = {
   lead_id: string | null;
   leads: { pipeline_id: string } | null;
 };
-type Sale = Pick<Task, "appointment_type" | "lead_id" | "leads"> & {
+type Sale = Pick<Task, "id" | "appointment_type" | "lead_id" | "leads"> & {
   google_key: string;
   google_event_id: string;
   starts_at: string;
@@ -142,11 +149,12 @@ function labels(type: string | null, outcome: string | null, status: string | nu
   return Date.parse(endAt) > now ? show("In corso") : show("Senza esito");
 }
 
-function calendarEntries(tasks: Task[], items: GoogleItem[], sales: Sale[]): Slot[] {
+type InternalSlot = Slot & { linked?: { source: string; id: string; lead: string } };
+function calendarEntries(tasks: Task[], items: GoogleItem[], sales: Sale[]): InternalSlot[] {
   const byKey = new Map(sales.map(s => [s.google_key, s]));
   const byId = new Map(sales.map(s => [s.google_event_id, s]));
   const external = new Map(items.map((item) => [item.id, item]));
-  const slots: Slot[] = [];
+  const slots: InternalSlot[] = [];
   for (const task of tasks) {
     const event = task.google_event_id && external.get(task.google_event_id);
     if (task.google_event_id) external.delete(task.google_event_id);
@@ -165,6 +173,10 @@ function calendarEntries(tasks: Task[], items: GoogleItem[], sales: Sale[]): Slo
     const status = disdetta ? "cancelled" : task.appointment_status || (task.completed_at ? "held" : null);
     const endAt = new Date(Date.parse(task.due_at) + (task.duration_minutes || 30) * 60000).toISOString();
     slots.push({
+      // If Google cannot confirm visibility, do not disclose the linked notes.
+      linked: task.lead_id && (!task.google_event_id || (event && event.status !== "cancelled" &&
+          Date.parse(event.start?.dateTime || "") === Date.parse(task.due_at)))
+        ? { source: "crm", id: task.id, lead: task.lead_id } : undefined,
       title: task.title,
       at: task.due_at,
       endAt,
@@ -185,6 +197,7 @@ function calendarEntries(tasks: Task[], items: GoogleItem[], sales: Sale[]): Slo
       (!sale.lead_id || sale.leads?.pipeline_id === PIPELINE) && Date.parse(sale.starts_at) === Date.parse(at);
     const status = sale?.outcome === "no_show" && sale.early_no_show ? "cancelled" : null;
     slots.push({
+      linked: visible && sale.lead_id ? { source: "google", id: sale.id, lead: sale.lead_id } : undefined,
       title, at, endAt, allDay: !!item.start?.date,
       ...(visible ? labels(sale.appointment_type, sale.outcome, status, at, endAt) : {}),
     });
@@ -245,13 +258,35 @@ function midnight(day: string) {
   );
   return new Date(utc - hour * 3600000).toISOString();
 }
-async function calendar(day: string) {
+// Same multiline boundaries as src/leadNotes.ts. Strip Instantly replies before returning any data.
+const NOTE_SEPARATOR = "\n\n---\n\n";
+const noteDate = String.raw`\d{2}/\d{2}/\d{4}[ \t]+\d{2}:\d{2}`;
+const noteDash = String.raw`[ \t]+—[ \t]+`;
+const datedNote = new RegExp(`^(${noteDate})${noteDash}`);
+const emailLabel = "(?:Risposta|Anteprima) Instantly\\b";
+const emailNote = new RegExp(`^(?:${noteDate}${noteDash})?${emailLabel}`, "i");
+const noteBoundary = new RegExp(`\\n{2,}(?:---\\n{2,})?(?=${noteDate}${noteDash})|\\n\\n---\\n\\n(?=${emailLabel})`, "i");
+
+function splitNoteHistory(history: string) {
+  const text = history.replace(/\r\n?/g, "\n").trim();
+  if (!text) return [];
+
+  const entries = text.split(noteBoundary);
+  if (entries.length === 1 && !text.includes(NOTE_SEPARATOR) && !emailNote.test(text) && datedNote.test(text) && !/— \[[^\]\n]+ · \d{2}\//.test(text)) {
+    // Older quick notes used a single line above the previous, undated history.
+    const firstBreak = text.indexOf("\n");
+    if (firstBreak !== -1) return [text.slice(0, firstBreak), text.slice(firstBreak + 1).trim()].filter(Boolean);
+  }
+  return entries.flatMap(entry => emailNote.test(entry) ? [entry] : entry.split(NOTE_SEPARATOR)).map(entry => entry.trim()).filter(Boolean);
+}
+
+async function calendar(day: string, allowNotes: boolean, requested?: string) {
   if (!/^20\d\d-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day))) return reply({}, 400);
   const from = midnight(day), to = midnight(new Date(Date.parse(day) + 7 * DAY).toISOString().slice(0, 10));
   const [tasks, items, sales] = await Promise.all([
     rows<Task>(
       "sales_tasks",
-      "title,due_at,duration_minutes,appointment_type,appointment_status,appointment_outcome,confirmation_for,completed_at,google_event_id,lead_id,leads(pipeline_id)",
+      "id,title,due_at,duration_minutes,appointment_type,appointment_status,appointment_outcome,confirmation_for,completed_at,google_event_id,lead_id,leads(pipeline_id)",
       {
         client_id: "eq." + CLIENT,
         and: "(due_at.gte." + from + ",due_at.lt." + to +
@@ -264,7 +299,7 @@ async function calendar(day: string) {
     google(from, to).catch(() => null),
     rows<Sale>(
       "google_sales_appointments",
-      "google_key,google_event_id,starts_at,appointment_type,outcome,early_no_show,lead_id,leads(pipeline_id)",
+      "id,google_key,google_event_id,starts_at,appointment_type,outcome,early_no_show,lead_id,leads(pipeline_id)",
       {
         client_id: "eq." + CLIENT,
         owner_id: "eq." + OWNER,
@@ -274,7 +309,20 @@ async function calendar(day: string) {
       true,
     ),
   ]);
-  return reply({ events: calendarEntries(tasks, items || [], sales), googleAvailable: items !== null });
+  // Derive the lead only from a freshly validated, visible appointment. Never accept a lead ID from the caller.
+  const entries = calendarEntries(tasks, items || [], sales);
+  const events = await Promise.all(entries.map(async ({ linked, ...slot }) => {
+    if (!allowNotes || !linked) return slot;
+    const noteRef = await digestOf(JSON.stringify([linked.source, linked.id, linked.lead, slot.at]));
+    return { ...slot, noteRef };
+  }));
+  if (requested === undefined) return reply({ events, googleAvailable: items !== null });
+  const index = events.findIndex(slot => "noteRef" in slot && slot.noteRef === requested);
+  const link = entries[index]?.linked;
+  if (!allowNotes || !link) return reply({}, 404);
+  const [lead] = await rows<{ notes: string | null }>("leads", "notes", { ...scope, id: "eq." + link.lead });
+  if (!lead) return reply({}, 404);
+  return reply({ notes: splitNoteHistory(lead.notes || "").filter(entry => !emailNote.test(entry)) });
 }
 
 export async function observe(req: Request) {
@@ -283,13 +331,18 @@ export async function observe(req: Request) {
     return reply({}, 403);
   }
   try {
-    const { email, password, view, day } = await req.json().catch(() => ({}));
+    const { email, password, view, day, noteRef } = await req.json().catch(() => ({}));
     if (
       typeof email !== "string" || typeof password !== "string" ||
       !(await authorized(email.trim().toLowerCase(), password))
     ) return reply({}, 403);
     if (view === "pipeline") return reply(await board());
-    if (view === "calendar" && typeof day === "string") return await calendar(day);
+    if ((view === "calendar" || view === "appointment_notes") && typeof day === "string") {
+      const allowNotes = await digestOf(email.trim().toLowerCase()) === NOTES_OBSERVER;
+      if (view === "calendar") return await calendar(day, allowNotes);
+      if (!allowNotes || typeof noteRef !== "string" || !/^[a-f0-9]{64}$/.test(noteRef)) return reply({}, 404);
+      return await calendar(day, true, noteRef);
+    }
     return reply({}, 400);
   } catch {
     return reply({ error: "Dati temporaneamente non disponibili" }, 503);

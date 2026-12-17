@@ -11,7 +11,7 @@ const code = ts.transpileModule(readFileSync("supabase/functions/owner-observer/
 const login={email:"demo@example.com",password:"x".repeat(32)};
 const start="2026-12-17T09:00:00Z";
 const current="f8cd3213-dd94-4b45-b02f-3b5316aaa8e7";
-function fixture({revoked=false,tasks=[],sales=[],items=[]}={}) {
+function fixture({revoked=false,tasks=[],sales=[],items=[],canReadNotes=false,notes=null}={}) {
   const calls=[];
   let handler;
   const Deno={serve:fn=>{handler=fn;},env:{get:k=>k==="SUPABASE_URL"?"https://mock.test":"demo"}};
@@ -31,14 +31,17 @@ function fixture({revoked=false,tasks=[],sales=[],items=[]}={}) {
       case "google_calendar_connections":return Response.json([{refresh_token:"fixture"}]);
       case "google_sales_appointments":return Response.json(sales);
       case "sales_tasks":return Response.json([...tasks,
-        {title:"Discovery",due_at:start,duration_minutes:30,appointment_type:"discovery",google_event_id:"crm",lead_id:"1",leads:{pipeline_id:current}},
+        {id:"task-a",title:"Discovery",due_at:start,duration_minutes:30,appointment_type:"discovery",google_event_id:"crm",lead_id:"1",leads:{pipeline_id:current}},
         {title:"Archived",due_at:start,lead_id:"2",leads:{pipeline_id:"other"}}
       ]);
-      case "leads":case "stages":return Response.json([]);
+      case "leads":return Response.json(path.searchParams.get("select")==="notes"?[{notes}]:[]);
+      case "stages":return Response.json([]);
       default:throw Error("unexpected query");
     }
   }
-  vm.runInNewContext(code,{Deno,fetch,crypto:webcrypto,exports:{},TextEncoder,AbortSignal,URL,URLSearchParams,Response});
+  const testDigest=createHash("sha256").update(login.email).digest("hex");
+  const source=canReadNotes?code.replace(/const NOTES_OBSERVER = "[a-f0-9]{64}"/,'const NOTES_OBSERVER = "'+testDigest+'"'):code;
+  vm.runInNewContext(source,{Deno,fetch,crypto:webcrypto,exports:{},TextEncoder,AbortSignal,URL,URLSearchParams,Response});
   const run=body=>handler(new Request("https://mock.test",{method:"POST",body:JSON.stringify({...login,...body})}));
   return {calls,run};
 }
@@ -122,4 +125,56 @@ test("Osservatore: solo l'occorrenza Google classificata e visibile riceve l'esi
     assert.equal(item.type,undefined);
   }
   assert.ok(!events.some(x=>x.title==="hidden"));
+});
+
+const week={view:"calendar",day:"2026-12-14"};
+const notesRequest={...week,view:"appointment_notes"};
+test("Note: solo l'osservatore abilitato e solo aprendo un evento valido, niente ID lead in risposta",async()=>{
+  const entry="17/12/2026 10:00 — [Setting · 16/12/2026 09:00] Nota condivisa\nSeconda riga";
+  const notes=entry+"\n\n---\n\nRisposta Instantly\nRiservata\n\n---\n\n16/12/2026 08:00 — Storico";
+  const {calls,run}=fixture({canReadNotes:true,notes});
+  const result=await (await run(week)).json();
+  assert.doesNotMatch(JSON.stringify(result),/Nota condivisa|lead_id|task-a|linked|notes"/);
+  assert.ok(!calls.some(c=>c.pathname.endsWith("/leads")));
+  const noteRef=result.events.find(e=>e.title==="Discovery").noteRef;
+  assert.match(noteRef,/^[a-f0-9]{64}$/);
+  const response=await run({...notesRequest,noteRef,lead_id:"other",client_id:"other",pipeline_id:"other"});
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  assert.deepEqual(await response.json(),{notes:[entry,"16/12/2026 08:00 — Storico"]});
+  const query=calls.find(c=>c.pathname.endsWith("/leads")).searchParams;
+  assert.equal(query.get("select"),"notes");
+  assert.equal(query.get("pipeline_id"),"eq."+current);
+  assert.match(query.get("client_id"),/^eq\./);
+  assert.equal(query.get("id"),"eq.1");
+  for(const forged of [undefined,"1","b".repeat(64)]) {
+    assert.equal((await run({...notesRequest,noteRef:forged})).status,404);
+  }
+  assert.equal(calls.filter(c=>c.pathname.endsWith("/leads")).length,1);
+  const other=fixture({notes});
+  assert.ok(!(await (await other.run(week)).json()).events.some(e=>e.noteRef));
+  assert.equal((await other.run({...notesRequest,noteRef})).status,404);
+  assert.equal((await fixture({canReadNotes:true,revoked:true}).run({...notesRequest,noteRef})).status,403);
+});
+test("Note: esclude privati, altre pipeline e appuntamenti senza lead, distingue eventi omonimi",async()=>{
+  const task={title:"Discovery",due_at:start,duration_minutes:30,appointment_type:"discovery",leads:{pipeline_id:current}};
+  const tasks=[
+    {...task,id:"B",lead_id:"2"},
+    {...task,id:"private",lead_id:"3",google_event_id:"private"},
+    {...task,id:"no-lead",lead_id:null},
+    {...task,id:"missing",lead_id:"4",google_event_id:"missing"}
+  ];
+  const sales=[{id:"google",google_event_id:"visible",starts_at:start,appointment_type:"demo",outcome:"pending",
+    lead_id:"5",leads:{pipeline_id:current}}];
+  const {run,calls}=fixture({tasks,sales,canReadNotes:true});
+  const events=(await (await run(week)).json()).events;
+  const eligible=events.filter(e=>e.noteRef);
+  assert.equal(eligible.length,3);
+  assert.equal(new Set(eligible.map(e=>e.noteRef)).size,3);
+  assert.ok(!events.some(e=>e.title==="Occupato" && e.noteRef));
+  const noteRef=eligible.find(e=>e.title==="Appuntamento").noteRef;
+  assert.deepEqual(await (await run({...notesRequest,noteRef})).json(),{notes:[]});
+  assert.equal(calls.find(c=>c.pathname.endsWith("/leads")).searchParams.get("id"),"eq.5");
+  sales[0].lead_id="6";
+  assert.equal((await run({...notesRequest,noteRef})).status,404);
+  assert.equal(calls.filter(c=>c.pathname.endsWith("/leads")).length,1);
 });

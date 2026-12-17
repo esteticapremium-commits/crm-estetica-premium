@@ -21,3 +21,7 @@
   font-size:11px; line-height:15px; white-space:nowrap; letter-spacing:-.15px;
 }
 .observer-shell .schedule-event.compact .observer-result { font-size:10px; }
+
+.observer-shell .calendar-modal .call-notes { margin:16px 0; overflow-wrap:anywhere; }
+.observer-shell .calendar-modal .call-note-list p { white-space:pre-wrap; font-size:14px; line-height:1.55; }
+.observer-shell .calendar-modal .call-note-list details p { padding-top:10px; border-top:1px solid var(--ep-border); }
