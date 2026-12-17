@@ -1,0 +1,17 @@
+.theme-premium.platform-shell.observer-shell {
+  display:flex; flex-direction:column; height:100dvh; gap:16px; padding:16px clamp(12px,3vw,42px); overflow:auto;
+}
+.observer-bar, .observer-bar nav, .observer-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.observer-bar { justify-content:space-between; padding-bottom:12px; border-bottom:1px solid var(--ep-border); }
+.observer-bar small { display:block; margin-top:3px; color:var(--ep-muted); }
+.observer-tools h1 { font-size:22px; margin:0; }
+.observer-tools input { border-radius:12px; background:white; padding:10px; margin-left:auto; border:1px solid var(--ep-border); }
+.observer-shell .board-wrap { flex:1 0 360px; }
+.observer-shell .board .card { cursor:default; flex:none; overflow-wrap:anywhere; }
+.observer-shell .card small { color:var(--ep-muted); }
+.observer-shell .calendar-page { width:100%; align-self:center; min-width:0; }
+@media(max-width:620px){
+  .observer-bar nav { width:100%; order:3; }
+  .observer-bar nav button { flex:1; }
+  .observer-tools input { width:100%; font-size:16px; }
+}

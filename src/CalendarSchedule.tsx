@@ -54,7 +54,7 @@ export type CalendarView = "week" | "agenda";
 export default function CalendarSchedule({ days, events, onCreate, view, onViewChange }: {
   days: Date[];
   events: DisplayEvent[];
-  onCreate: (date: Date) => void;
+  onCreate?: (date: Date) => void;
   view: CalendarView;
   onViewChange: (view: CalendarView) => void;
 }) {
@@ -130,7 +130,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
       {week.map(({ day, date, dailyEvents }) => <section key={day} className={day === today ? "today" : undefined}>
         <header>
           <b>{date.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}</b>
-          <button className="btn" type="button" onClick={() => onCreate(date)} aria-label={"+ Appuntamento " + date.toLocaleDateString("it-IT")}>+<span> Appuntamento</span></button>
+          {onCreate && <button className="btn" type="button" onClick={() => onCreate(date)} aria-label={"+ Appuntamento " + date.toLocaleDateString("it-IT")}>+<span> Appuntamento</span></button>}
         </header>
         {dailyEvents.map(event => <div key={event.id}><EventButton event={event} /></div>)}
         {!dailyEvents.length && <p className="muted">Nessun appuntamento</p>}
@@ -142,7 +142,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
           {week.map(({ day, date, lanes, dailyEvents }) => <header key={day} className={day === today ? "today" : ""}>
             <span>{date.toLocaleDateString("it-IT", { weekday: "short" })}</span>
             <b>{date.getDate()}</b>
-            <button type="button" onClick={() => onCreate(date)} aria-label={`Aggiungi il ${date.toLocaleDateString("it-IT")}`}>+</button>
+            {onCreate && <button type="button" onClick={() => onCreate(date)} aria-label={`Aggiungi il ${date.toLocaleDateString("it-IT")}`}>+</button>}
             {lanes > 2 && <button type="button" className="schedule-dense-link" onClick={() => onViewChange("agenda")}>Vedi {dailyEvents.length} eventi in agenda</button>}
             {dailyEvents.filter(event => event.allDay).map(event => <div key={event.id}><EventButton event={event} /></div>)}
           </header>)}

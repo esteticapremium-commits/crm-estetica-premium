@@ -15,6 +15,7 @@ function lazyPage<T extends ComponentType<any>>(loader: () => Promise<{ default:
 
 const Campaigns = lazyPage(() => import("./pages/Campaigns"));
 const Automazioni = lazyPage(() => import("./pages/Automazioni"));
+const Observer = lazyPage(() => import("./pages/Observer"));
 const Login = lazyPage(() => import("./pages/Login"));
 const LeadModal = lazyPage(() => import("./pages/LeadModal"));
 const Setter = lazyPage(() => import("./pages/Setter"));
@@ -95,6 +96,13 @@ class ModuleBoundary extends Component<{ children: ReactNode; resetKey?: string 
 }
 
 export default function App() {
+  if (["/osservatore", "/osservatore/"].includes(window.location.pathname)) {
+    return <ModuleBoundary><Suspense fallback={<div className="center-msg">Caricamento…</div>}><Observer /></Suspense></ModuleBoundary>;
+  }
+  return <TeamApp />;
+}
+
+function TeamApp() {
   const auth = useAuth();
   const [recoveryFlow] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery");
@@ -471,7 +479,7 @@ export default function App() {
 
       {tab === "contracts" && <Contracts canManageLinks={isAdmin} />}
 
-      {tab === "admin" && isAdmin && <Admin clients={clients} headerTools={headerTools} />}
+      {tab === "admin" && isAdmin && <Admin clients={clients} headerTools={headerTools} showObservers={auth.userId === "cc9de596-9011-4d70-b3f5-4c5e49f6cec3"} />}
       </>}
         </Suspense></ModuleBoundary></div>
       </main>

@@ -35,10 +35,12 @@ interface SecretaryRow {
 }
 
 export default function Admin({
+  showObservers,
   clients,
   headerTools,
 }: {
   clients: Client[];
+  showObservers?: boolean;
   headerTools?: ReactNode;
 }) {
   const [selClient, setSelClient] = useState<string | null>(
@@ -100,7 +102,7 @@ export default function Admin({
 
       <nav className="settings-nav" aria-label="Sezioni impostazioni">
         <button className={sub === "accessi" ? "active" : ""} onClick={() => setSub("accessi")}>
-          <b>Team</b><small>Accessi venditori</small>
+          <b>Team</b><small>Gestione accessi</small>
         </button>
         <button className={sub === "fasi" ? "active" : ""} onClick={() => setSub("fasi")}>
           <b>Pipeline</b><small>Fasi e probabilità</small>
@@ -116,6 +118,7 @@ export default function Admin({
       <div className="settings-content">
         {sub === "attivita" && <ActivityPanel clients={clients} />}
         {sub === "accessi" && <>
+          {showObservers && <ObserversPanel />}
           <UsersPanel clients={clients} />
         </>}
         {sub === "contratti" && <ContractsPanel clients={clients} />}
@@ -936,6 +939,32 @@ function ContractsPanel({ clients }: { clients: Client[] }) {
       </div>
     </>
   );
+}
+
+function ObserversPanel() {
+  const [rows,setRows] = useState<{email:string}[]>([]);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  async function load(email?:string) {
+    setBusy(true);
+    const { data,error } = await supabase.rpc("manage_owner_observers",{p_revoke:email||null});
+    if (error) setError(error.message);
+    else { setRows(data ?? []); setError(""); }
+    setBusy(false);
+  }
+  useEffect(()=>{void load();},[]);
+  if (!rows.length && !error) return null;
+  return <section className="panel">
+    <h2>Osservatori · Sola lettura</h2>
+    <p>Pipeline attiva e calendario di Ettore · <a href="/osservatore">Pagina di accesso</a></p>
+    {error && <p className="notice err">{error}</p>}
+    {rows.map(row=><div key={row.email} className="section-header-actions" style={{flexWrap:"wrap",overflowWrap:"anywhere"}}>
+      <b>{row.email}</b>
+      <button type="button" className="btn small danger" disabled={busy} onClick={()=>{
+        if (window.confirm("Revocare l’accesso in sola lettura a "+row.email+"?")) void load(row.email);
+      }}>Revoca accesso</button>
+    </div>)}
+  </section>;
 }
 
 function UsersPanel({ clients }: { clients: Client[] }) {

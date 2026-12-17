@@ -199,6 +199,7 @@ export default function Login({ recovery = false }: { recovery?: boolean }) {
         >
           {mode === "forgot" ? "← Torna al login" : "Password dimenticata?"}
         </a>
+        {mode === "login" && <a href="/osservatore" style={{display:"block",textAlign:"center",fontSize:13,marginTop:16}}>Accesso in sola lettura</a>}
       </form>
     </div>
   );
