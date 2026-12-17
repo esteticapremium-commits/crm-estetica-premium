@@ -54,7 +54,7 @@ const demo = '2026-03-25T10:00:00.000Z';
 const title = 'Studio Esempio — Discovery';
 const row = { recording_id: 1, url: 'https://fathom.video/calls/1', scheduled_start_time: at, meeting_title: title,
   calendar_invitees: [{ email: ' LEAD@example.org ' }], default_summary: { markdown_formatted: 'Riepilogo' } };
-async function run(t, { request, user = owner, role = 'admin', source = 'crm', pages = [[row]], valid = true, status = 200, email = 'lead@example.org' } = {}) {
+async function run(t, { request, reviews = [], user = owner, role = 'admin', source = 'crm', pages = [[row]], valid = true, status = 200, email = 'lead@example.org' } = {}) {
   process.env.FATHOM_API_KEY = 'test-fixture';
   delete process.env.VITE_SUPABASE_ANON_KEY;
   let calls = 0;
@@ -76,6 +76,10 @@ async function run(t, { request, user = owner, role = 'admin', source = 'crm', p
     checks.push(hostname === 'mvujbtygcmowkbvoqcgp.supabase.co' && opts.headers.apikey === 'anon' && !opts.headers['X-Api-Key']);
     if (pathname === '/auth/v1/user') return respond({ id: user });
     if (pathname.endsWith('/profiles')) return respond([{ role }]);
+    if (pathname.endsWith('/fathom_calendar_reviews')) {
+      checks.push(q.get('owner_id') === 'eq.' + owner);
+      return respond(reviews);
+    }
     if (pathname.endsWith('/leads')) return respond([{ email, name: 'Studio Esempio' }]);
     checks.push(q.get('lead_id') === 'eq.' + leadId);
     const crm = pathname.endsWith('/sales_tasks');
@@ -171,4 +175,29 @@ test('La settimana esclude registrazioni fuori intervallo e limita la ricerca',a
   const data=await run(t,{request:week(event),pages:[[{...row,scheduled_start_time:demo}]]});
   assert.equal(data.linked.length+data.separate.length,0);
   assert.equal((await run(t,{request:{...week(event),from:0}})).calls,0);
+});
+
+test('Abbinamento verificato per ID privato, anche quando il titolo manca e la registrazione inizia dopo', async t=>{
+  const reviews=[{call_id:'1',event_key:event.id,event_at:at}];
+  const pages=[[{...row,recording_id:4321,meeting_title:'Impromptu',scheduled_start_time:null,recording_start_time:new Date(event.at+180000).toISOString()}]];
+  const data=await run(t,{request:week(event),reviews,pages});
+  assert.equal(data.linked[0].event,event.id);
+  assert.match(data.linked[0].ticket,/^4321[.]/);
+  for (const other of [{...event,id:'wrong',title},{...event,at:event.at+60000,title}]) {
+    const check=await run(t,{request:week(other),reviews});
+    assert.equal(check.separate.length,1);
+    assert.equal(check.linked.length,0);
+  }
+});
+test('Le sessioni fuori funnel non vengono abbinate neppure con titolo e ora coincidenti',async t=>{
+  const reviews=[{call_id:'1',label:'Formazione'}];
+  const data=await run(t,{request:week({...event,title}),reviews});
+  assert.equal(data.reviewed[0].title,'Formazione');
+  assert.equal(data.linked.length+data.separate.length,0);
+  assert.equal((await run(t,{reviews})).state,'unmatched');
+});
+test('Associazione Google conservata anche dopo importazione in CRM',async t=>{
+  const reviews=[{call_id:'1',event_key:'google-abc',event_at:at}];
+  const data=await run(t,{request:week({...event,googleId:'abc'}),reviews});
+  assert.equal(data.linked[0].event,event.id);
 });

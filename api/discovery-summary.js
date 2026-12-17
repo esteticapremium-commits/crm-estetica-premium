@@ -99,39 +99,61 @@ async function listMeetings(start, end, key, signal) {
   return { state: 'unavailable' };
 }
 
-async function syncWeek(body, key, signal) {
+// The ID in the private call URL can differ from Fathom's transcript recording_id.
+function reviewOf(meeting, reviews) {
+  const id = recordingLink(meeting.url)?.match(/\/calls\/(\d+)\/?$/)?.[1];
+  return id && reviews.get(id);
+}
+
+function reviewedEvent(review, event) {
+  return review.event_key && Date.parse(review.event_at) === event.at &&
+    (review.event_key === event.id || (event.googleId && review.event_key === 'google-' + event.googleId));
+}
+
+async function syncWeek(body, key, signal, readReviews) {
   const { from, to, events } = body;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from || to - from > 8 * 86400000 ||
       from < 0 || from > Date.now() || !Array.isArray(events) || events.length > 500) return { state: 'unavailable' };
   const candidates = events.filter(e => e && typeof e.id === 'string' && Number.isFinite(e.at)
     && e.at >= from && e.at < to && e.at <= Date.now());
-  const data = await listMeetings(from, Math.min(to, Date.now()), key, signal);
+  const [data, reviews] = await Promise.all([
+    listMeetings(from, Math.min(to, Date.now()), key, signal), readReviews(from, to),
+  ]);
   if (!data.meetings) return data;
   const items = data.meetings.flatMap(meeting => {
     const scheduled = Date.parse(meeting.scheduled_start_time);
     const at = Number.isFinite(scheduled) ? scheduled : Date.parse(meeting.recording_start_time);
     if (!(at >= from && at < to && at <= Date.now())) return [];
-    return [{ meeting, at, eligible: candidates.filter(event => matches(meeting, event)) }];
+    const review = reviewOf(meeting, reviews);
+    const eligible = candidates.filter(event => review ? reviewedEvent(review, event) : matches(meeting, event));
+    return [{ meeting, at, eligible, review }];
+
   });
   // Require uniqueness in both directions. Two calls in the same slot must never overwrite one another.
   const counts = new Map();
   for (const item of items) for (const e of item.eligible) counts.set(e.id, (counts.get(e.id) || 0) + 1);
-  const linked = [], separate = [];
-  for (const { meeting, at, eligible } of items.sort((a,b) => b.at - a.at)) {
-    if (eligible.length === 1 && counts.get(eligible[0].id) === 1) {
+  const linked = [], separate = [], reviewed = [];
+  for (const { meeting, at, eligible, review } of items.sort((a,b) => b.at - a.at)) {
+    if (review?.label && !review.event_key) {
+      reviewed.push({ title: review.label, at: new Date(at).toISOString(), url: recordingLink(meeting.url) });
+    } else if (eligible.length === 1 && counts.get(eligible[0].id) === 1) {
       linked.push({ event: eligible[0].id, ...recording(meeting, key, at) });
     } else {
       separate.push({ title: meeting.meeting_title || meeting.title || 'Call Fathom',
         at: new Date(at).toISOString(), url: recordingLink(meeting.url) });
     }
   }
-  return { state: 'ready', linked, separate };
+  return { state: 'ready', linked, separate, reviewed };
 }
 
-async function findSummary(discovery, lead, key, signal) {
+async function findSummary(discovery, lead, key, signal, readReviews) {
   const data = await listMeetings(discovery.at, discovery.at, key, signal);
   if (!data.meetings) return data;
-  const found = data.meetings.filter(meeting => matches(meeting, { ...discovery, ...lead }));
+  const reviews = await readReviews(discovery.at - 7200000, discovery.at + 86400000);
+  const found = data.meetings.filter(meeting => {
+    const review = reviewOf(meeting, reviews);
+    return review ? reviewedEvent(review, discovery) : matches(meeting, { ...discovery, ...lead });
+  });
   if (found.length > 1) return { state: 'ambiguous' };
   if (!found.length) return { state: 'unmatched' };
   return { state: 'ready', ...recording(found[0], key, discovery.at) };
@@ -171,7 +193,14 @@ export default async function handler(req, res) {
     if (profile?.role !== 'admin') return fail(403, 'role');
     const key = process.env.FATHOM_API_KEY?.trim();
     if (!key) return res.status(200).json({ state: 'connection' });
-    if (mode === 'week') return res.status(200).json(await syncWeek(req.body, key, signal));
+    async function readReviews(from, to) {
+      const records = await rows('fathom_calendar_reviews', {
+        select: 'call_id,event_key,event_at,label', owner_id: 'eq.' + owner,
+        and: '(call_at.gte.' + new Date(from).toISOString() + ',call_at.lt.' + new Date(to).toISOString() + ')',
+      });
+      return new Map(records.map(row => [row.call_id, row]));
+    }
+    if (mode === 'week') return res.status(200).json(await syncWeek(req.body, key, signal, readReviews));
     if (mode === 'transcript') return res.status(200).json(await transcript(req.body.ticket, key, signal));
     // Both dates and the identity are resolved with the signed-in user's database permissions.
     const { table, date } = tables[source];
@@ -187,16 +216,17 @@ export default async function handler(req, res) {
       ...Object.values(tables).map(async sourceTable => {
         const { table, date, valid } = sourceTable;
         const [call] = await rows(table, {
-          select: 'title,' + date, client_id, lead_id: 'eq.' + leadId, appointment_type: 'eq.discovery',
+          select: 'id,google_event_id,title,' + date, client_id, lead_id: 'eq.' + leadId, appointment_type: 'eq.discovery',
           [date]: 'lt.' + before, ...valid, order: date + '.desc', limit: '1',
         });
-        return call && { at: Date.parse(call[date]), title: call.title };
+        return call && { at: Date.parse(call[date]), title: call.title, googleId: call.google_event_id,
+          id: table === 'sales_tasks' ? 'crm-' + call.id : 'google-' + call.google_event_id };
       }),
     ]);
     if (!lead) return fail(404);
     const [discovery] = previous.filter(Boolean).sort((a,b) => b.at - a.at);
     if (!discovery) return res.status(200).json({ state: 'missing' });
-    return res.status(200).json(await findSummary(discovery, lead, key, signal));
+    return res.status(200).json(await findSummary(discovery, lead, key, signal, readReviews));
   } catch {
     return fail(503);
   }

@@ -8,6 +8,7 @@ export type Recording = { ticket: string; at: string; summary: string; url?: str
 type Week = {
   state: "ready";
   linked: (Recording & { event: string })[];
+  reviewed?: { title: string; at: string; url?: string }[];
   separate: { title: string; at: string; url?: string }[];
 };
 type ResponseState = Week | { state: "loading" | "unavailable" | "connection" };
@@ -27,7 +28,7 @@ export async function readFathom<T>(body: object, signal: AbortSignal): Promise<
 // Keep the comparison inside the CRM. Never send notes or invitation descriptions.
 export function callInfo(title: string, lead?: Lead, google?: GoogleEvent) {
   const fields = bookingFields(google);
-  return { title, googleTitle: google?.summary, meet: fields.meet,
+  return { title, googleId: google?.id, googleTitle: google?.summary, meet: fields.meet,
     email: lead?.email?.trim() || fields.email, name: lead?.name || fields.center };
 }
 

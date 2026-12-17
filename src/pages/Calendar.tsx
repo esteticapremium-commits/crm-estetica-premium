@@ -593,7 +593,9 @@ export default function Calendar({ client, meName, userId, admin = false, header
     <CalendarSchedule days={days} events={schedule} onCreate={openCreate} view={view} onViewChange={setView} />
     {fathom.result && <details className="panel fathom-week">
       <summary>Fathom · {fathom.result.state === "ready"
-        ? fathom.result.linked.length + " call collegate" + (fathom.result.separate.length ? " · " + fathom.result.separate.length + " da verificare" : "")
+        ? fathom.result.linked.length + " call collegate"
+          + (fathom.result.reviewed?.length ? " · " + fathom.result.reviewed.length + " fuori funnel" : "")
+          + (fathom.result.separate.length ? " · " + fathom.result.separate.length + " da verificare" : "")
         : fathom.result.state === "loading" ? "Sincronizzazione…" : "Sincronizzazione non riuscita"}</summary>
       <div className="call-notes-bar"><small>Solo tu · Settimana selezionata</small>
         <button type="button" className="btn small" disabled={fathom.result.state === "loading"} onClick={fathom.refresh}>Aggiorna Fathom</button>
@@ -606,6 +608,10 @@ export default function Calendar({ client, meName, userId, admin = false, header
             <RecordingLink url={item.url} />
           </div>;
         })}
+        {!!fathom.result.reviewed?.length && <p>Call verificate senza appuntamento commerciale</p>}
+        {fathom.result.reviewed?.map(item => <div className="fathom-row" key={item.url || item.at}>
+          <span>{formatDateTime(item.at)} · {item.title}</span><RecordingLink url={item.url} />
+        </div>)}
         {!!fathom.result.separate.length && <p>Registrazioni senza un abbinamento sicuro. Puoi aprirle senza associarle a un lead.</p>}
         {fathom.result.separate.map((item, index) => <div className="fathom-row" key={index}>
           <span>{formatDateTime(item.at)} · {item.title}</span><RecordingLink url={item.url} />
