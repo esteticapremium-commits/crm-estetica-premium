@@ -9,6 +9,7 @@ type Credentials = { email: string; password: string };
 type Board = {
   stages: { id: string; name: string; color: string | null }[];
   leads: {
+    leadRef?: string;
     stage_id: string;
     name: string | null;
     source: string | null;
@@ -20,7 +21,7 @@ type Slot = Pick<DisplayEvent, "at" | "endAt" | "title" | "allDay" | "state" | "
 type Schedule = { events: Slot[]; googleAvailable: boolean };
 type View = "pipeline" | "calendar";
 
-async function read(credentials: Credentials, view: View | "appointment_notes", day?: string, noteRef?: string) {
+async function read(credentials: Credentials, view: View | "appointment_notes" | "lead_history", day?: string, noteRef?: string, leadRef?: string) {
   const response = await fetch(SUPABASE_URL + "/functions/v1/owner-observer", {
     method: "POST",
     cache: "no-store",
@@ -31,7 +32,7 @@ async function read(credentials: Credentials, view: View | "appointment_notes", 
       apikey: SUPABASE_ANON_KEY,
       Authorization: "Bearer " + SUPABASE_ANON_KEY,
     },
-    body: JSON.stringify({ ...credentials, view, day, noteRef }),
+    body: JSON.stringify({ ...credentials, view, day, noteRef, leadRef }),
     signal: AbortSignal.timeout(20000),
   });
   if (response.status === 403) return null;
@@ -153,11 +154,84 @@ function ObserverNotes({ credentials, day, slot, onRevoked }: {
   </section>;
 }
 
+type LeadDetails = {
+  notes: string[];
+  history: { at: string; title: string; detail?: string; actor?: string; before?: string; scheduled?: string }[];
+};
+
+function ObserverLead({ credentials, lead, stage, close, onRevoked }: {
+  credentials: Credentials; lead: Board["leads"][number]; stage?: string;
+  close: () => void; onRevoked: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [data, setData] = useState<LeadDetails>();
+  const [failed, setFailed] = useState(false);
+  const [revision, retry] = useState(0);
+  const [limit, setLimit] = useState(30);
+  const revoke = useRef(onRevoked);
+  revoke.current = onRevoked;
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    read(credentials, "lead_history", undefined, undefined, lead.leadRef).then(result => {
+      if (!current) return;
+      if (!result) return revoke.current();
+      setData(result);
+    }).catch(() => {
+      if (current) { setFailed(true); setData(undefined); }
+    });
+    return () => { current = false; };
+  }, [credentials, lead, revision]);
+
+  return <dialog className="observer-lead" ref={dialog} aria-labelledby="observer-lead-title"
+    onCancel={close} onClick={e => { if (e.target === e.currentTarget) close(); }}>
+    <div className="observer-lead-inner">
+      <header>
+        <div><small>{stage} · Sola lettura</small><h2 id="observer-lead-title">{lead.name || "Senza nome"}</h2></div>
+        <button type="button" className="btn small" onClick={close}>Chiudi</button>
+      </header>
+      {failed ? <div role="alert" className="notice err">Scheda non disponibile.
+        <button type="button" className="btn small" onClick={() => retry(n => n + 1)}>Riprova</button></div>
+        : !data ? <p role="status">Caricamento scheda…</p> : <>
+          <section aria-label="Note del lead" className="call-notes">
+            <strong>Note del lead</strong>
+            {!data.notes.length ? <small>Nessuna nota per questo lead.</small> : <>
+              <p>{data.notes[0]}</p>
+              {data.notes.length > 1 && <details>
+                <summary>Altre note ({data.notes.length - 1})</summary>
+                {data.notes.slice(1).map((note, i) => <p key={i}>{note}</p>)}
+              </details>}
+            </>}
+          </section>
+          <section className="lead-timeline" aria-label="Storico del lead">
+            <h3>Storico</h3>
+            <ol>{data.history.slice(0, limit).map((item, i) => <li key={i}>
+              <b>{item.title}</b>
+              <small>{romeStamp(item.at)}{item.actor && " · " + item.actor}</small>
+              {item.detail && <p>{item.detail}</p>}
+              {item.scheduled && <p>{item.before ? "Spostato dal " + romeStamp(item.before) + " al " : "Fissato per il "}
+                {romeStamp(item.scheduled)}</p>}
+            </li>)}</ol>
+            {data.history.length > limit && <button className="btn" type="button" onClick={() => setLimit(n => n + 30)}>
+              Mostra altri ({data.history.length - limit})</button>}
+          </section>
+        </>}
+    </div>
+  </dialog>;
+}
+
 function Workspace(
   { credentials, initial, onExit }: { credentials: Credentials; initial: Board; onExit: (message: string) => void },
 ) {
   const [tab, setTab] = useState<View>("pipeline");
   const [board, setBoard] = useState(initial);
+  const [leadRef, openLead] = useState<string>();
+  const activeLead = leadRef ? board.leads.find(l => l.leadRef === leadRef) : undefined;
   const [search, setSearch] = useState("");
   const [start, setStart] = useState(monday);
   const [view, setView] = useState<CalendarView>(() => window.innerWidth < 760 ? "agenda" : "week");
@@ -187,7 +261,10 @@ function Workspace(
               slot.at === prev.at && slot.title === prev.title && slot.endAt === prev.endAt
           ));
         }
-        else setBoard(result);
+        else {
+          setBoard(result);
+          openLead(ref => ref && (result as Board).leads.some(l => l.leadRef === ref) ? ref : undefined);
+        }
         setError("");
       } catch {
         if (active) setError("Aggiornamento non riuscito. Riprova.");
@@ -271,7 +348,10 @@ function Workspace(
                     </div>
                     <div className="col-body">
                       {leads.map((lead, i) => (
-                        <article className="card" key={i}>
+                        <article className="card" key={lead.leadRef || i}>
+                          {lead.leadRef && <button type="button" className="observer-open"
+                            aria-label={"Apri note e storico di " + (lead.name || "lead senza nome")}
+                            aria-haspopup="dialog" onClick={() => openLead(lead.leadRef)}>›</button>}
                           <div className="name">{lead.name || "Senza nome"}</div>
                           <small>{lead.source && lead.source + " · "}{titleDate(lead.created_at)}</small>
                           {lead.next_action_date && (
@@ -286,6 +366,9 @@ function Workspace(
                 );
               })}
             </div>
+            {activeLead && <ObserverLead key={activeLead.leadRef} credentials={credentials} lead={activeLead}
+              stage={board.stages.find(stage => stage.id === activeLead.stage_id)?.name}
+              close={() => openLead(undefined)} onRevoked={() => exit.current("Accesso revocato o non più valido.")} />}
           </section>
         )
         : (

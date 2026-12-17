@@ -75,15 +75,15 @@ async function authorized(email: string, password: string) {
 }
 
 const scope = { client_id: "eq." + CLIENT, pipeline_id: "eq." + PIPELINE };
-async function board() {
+async function board(allowDetails: boolean) {
   const [stages, leads] = await Promise.all([
     rows("stages", "id,name,color", { ...scope, order: "position,id" }, true),
-    rows("leads", "stage_id,name,source,next_action_date,created_at", {
+    rows<{id?: string}>("leads", (allowDetails ? "id," : "") + "stage_id,name,source,next_action_date,created_at", {
       ...scope,
       order: "position,created_at.desc,id",
     }, true),
   ]);
-  return { stages, leads };
+  return { stages, leads: leads.map(({ id, ...summary }) => ({ ...summary, leadRef: allowDetails ? id : undefined })) };
 }
 
 type Slot = { title: string; at: string; endAt: string; allDay: boolean; type?: string; state?: string; badge?: string; detail?: string };
@@ -280,6 +280,131 @@ function splitNoteHistory(history: string) {
   return entries.flatMap(entry => emailNote.test(entry) ? [entry] : entry.split(NOTE_SEPARATOR)).map(entry => entry.trim()).filter(Boolean);
 }
 
+function sharedNotes(history: string | null) {
+  return splitNoteHistory(history || "").filter(entry => !emailNote.test(entry));
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  outreach_sent: "Outreach inviato",
+  outreach_reply: "Risposta outreach",
+  follow_up: "Follow-up",
+  contact_call: "Contatto telefonico",
+  lead_qualification: "Qualifica lead",
+  setting_call: "Setting",
+  setting_booked: "Setting fissato",
+  discovery_call: "Discovery",
+  discovery_booked: "Discovery fissata",
+  discovery_cancelled: "Discovery annullata",
+  demo_booked: "Demo fissata",
+  appointment_rescheduled: "Appuntamento spostato",
+  appointment_correction: "Esito appuntamento corretto",
+  demo_call: "Demo",
+  proposal_sent: "Proposta inviata",
+  sale_outcome: "Esito vendita",
+  call: "Chiamata", meeting: "Appuntamento", whatsapp: "WhatsApp",
+};
+
+const OUTCOME_LABELS: Record<string, string> = {
+  sent: "Inviato",
+  positive: "Risposta positiva",
+  neutral: "Risposta neutra",
+  negative: "Risposta negativa",
+  answered: "Risposto",
+  not_interested: "Non interessato",
+  not_available_now: "Non disponibile ora",
+  not_in_target: "Non in target",
+  no_answer: "Non risponde",
+  qualified: "Svolta · in target",
+  not_qualified: "Svolta · fuori target",
+  held: "Svolta",
+  no_show: "No-show",
+  rescheduled: "Riprogrammata",
+  won: "Chiuso vinto",
+  lost: "Perso",
+};
+
+type Activity = {
+  activity_type: string; event_type: string | null; outcome: string | null;
+  occurred_at: string | null; created_at: string; scheduled_at: string | null;
+  previous_at: string | null; new_at: string | null; contact_type: string | null;
+  task_id: string | null; event_key: string | null; created_by: string | null;
+};
+type Movement = { from_stage_id: string | null; to_stage_id: string | null; changed_at: string; changed_by: string | null };
+type ContractDates = { created_at: string; signed_at: string | null; revoked_at: string | null };
+type HistoryItem = { at: string; title: string; detail?: string; actor?: string; before?: string; scheduled?: string };
+
+function actor(name: string | null) {
+  return name && !name.includes("@") && name.length < 80 ? name : undefined;
+}
+function timestamp(value: string | null) {
+  return value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined;
+}
+function activityItem(row: Activity, leadId: string): HistoryItem {
+  let type = row.event_type || row.activity_type;
+  const quick = row.event_key?.startsWith("quick:" + leadId + ":discovery_call:no_answer:");
+  if (type === "discovery_call" && !row.scheduled_at && !row.task_id &&
+      (row.outcome === "answered" || (row.outcome === "no_answer" && quick))) type = "contact_call";
+  if (type === "setting_call" && row.contact_type && row.contact_type !== "setting") type = "contact_call";
+  const moved = type === "appointment_rescheduled";
+  const booked = ["discovery_booked", "demo_booked", "setting_booked"].includes(type);
+  let detail = row.outcome && Object.hasOwn(OUTCOME_LABELS, row.outcome) ? OUTCOME_LABELS[row.outcome] : undefined;
+  if (type === "discovery_call" && row.outcome === "no_answer") detail = "No-show";
+  if (["setting_call","discovery_call"].includes(type) && row.outcome === "no_show") detail = "Disdetta";
+  return {
+    at: row.occurred_at || row.created_at, actor: actor(row.created_by),
+    title: Object.hasOwn(EVENT_LABELS, type) ? EVENT_LABELS[type] : "Attività commerciale",
+    detail: booked || moved ? undefined : detail,
+    before: moved ? timestamp(row.previous_at) : undefined,
+    scheduled: moved || booked ? timestamp((moved && row.new_at) || row.scheduled_at) : undefined,
+  };
+}
+
+async function leadHistory(id: unknown) {
+  if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return reply({}, 404);
+  const match = { ...scope, id: "eq." + id };
+  const [lead] = await rows<{ notes: string | null; created_at: string }>("leads", "notes,created_at", match);
+  if (!lead) return reply({}, 404);
+  const linked = { client_id: scope.client_id, lead_id: "eq." + id };
+  const [moves, stages, activities, googleSales, contracts] = await Promise.all([
+    rows<Movement>("lead_stage_events", "changed_at,from_stage_id,to_stage_id,changed_by",
+      { ...linked, pipeline_id: scope.pipeline_id, order: "changed_at.desc,id" }, true),
+    rows<{ id: string; name: string }>("stages", "id,name", { ...scope, order: "id" }, true),
+    rows<Activity>("lead_activities",
+      "activity_type,event_type,outcome,occurred_at,created_at,created_by,scheduled_at,event_key," +
+      "task_id:details->>task_id,contact_type:details->>contact_type,previous_at:details->>previous_at,new_at:details->>new_at",
+      { ...linked, or: "(pipeline_id.is.null,pipeline_id." + scope.pipeline_id + ")", order: "created_at.desc,id" }, true),
+    rows<Pick<Sale, "starts_at" | "appointment_type" | "outcome" | "early_no_show">>(
+      "google_sales_appointments", "starts_at,appointment_type,outcome,early_no_show",
+      { ...linked, owner_id: "eq." + OWNER, outcome: "in.(won,follow_up,lost,no_show,rescheduled,closing_booked)",
+        appointment_type: "in.(discovery,demo)", order: "starts_at.desc,id" }, true),
+    rows<ContractDates>("contracts", "created_at,signed_at,revoked_at", { ...linked, order: "created_at.desc,id" }, true),
+  ]);
+  const names = new Map(stages.map(stage => [stage.id, stage.name]));
+  const history: HistoryItem[] = [{ at: lead.created_at, title: "Lead creato" }];
+  for (const move of moves) {
+    const from = names.get(move.from_stage_id || "");
+    const to = names.get(move.to_stage_id || "");
+    if (from && to) history.push({ at: move.changed_at, title: "Cambio fase", detail: from + " → " + to, actor: actor(move.changed_by) });
+    else if (to) history.push({ at: move.changed_at, title: "Ingresso in " + to, actor: actor(move.changed_by) });
+    else history.push({ at: move.changed_at, title: "Cambio fase", actor: actor(move.changed_by) });
+  }
+  for (const row of activities) history.push(activityItem(row, id));
+  for (const sale of googleSales) {
+    const cancelled = sale.outcome === "no_show" && sale.early_no_show;
+    const label: Pick<Slot, "type" | "badge" | "detail"> = labels(sale.appointment_type, sale.outcome, cancelled ? "cancelled" : null, sale.starts_at, sale.starts_at);
+    history.push({ at: sale.starts_at, title: label.type + " · Google Calendar",
+      detail: [label.badge, label.detail].filter(Boolean).join(" · ") });
+  }
+  for (const c of contracts) {
+    history.push({ at: c.created_at, title: "Contratto preparato" });
+    if (c.signed_at) history.push({ at: c.signed_at, title: "Contratto firmato" });
+    if (c.revoked_at) history.push({ at: c.revoked_at, title: "Link del contratto revocato" });
+  }
+  if (!(await rows("leads", "id", match)).length) return reply({}, 404);
+  history.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return reply({ notes: sharedNotes(lead.notes), history });
+}
+
 async function calendar(day: string, allowNotes: boolean, requested?: string) {
   if (!/^20\d\d-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day))) return reply({}, 400);
   const from = midnight(day), to = midnight(new Date(Date.parse(day) + 7 * DAY).toISOString().slice(0, 10));
@@ -322,7 +447,7 @@ async function calendar(day: string, allowNotes: boolean, requested?: string) {
   if (!allowNotes || !link) return reply({}, 404);
   const [lead] = await rows<{ notes: string | null }>("leads", "notes", { ...scope, id: "eq." + link.lead });
   if (!lead) return reply({}, 404);
-  return reply({ notes: splitNoteHistory(lead.notes || "").filter(entry => !emailNote.test(entry)) });
+  return reply({ notes: sharedNotes(lead.notes) });
 }
 
 export async function observe(req: Request) {
@@ -331,14 +456,15 @@ export async function observe(req: Request) {
     return reply({}, 403);
   }
   try {
-    const { email, password, view, day, noteRef } = await req.json().catch(() => ({}));
+    const { email, password, view, day, noteRef, leadRef } = await req.json().catch(() => ({}));
     if (
       typeof email !== "string" || typeof password !== "string" ||
       !(await authorized(email.trim().toLowerCase(), password))
     ) return reply({}, 403);
-    if (view === "pipeline") return reply(await board());
+    const allowNotes = await digestOf(email.trim().toLowerCase()) === NOTES_OBSERVER;
+    if (view === "pipeline") return reply(await board(allowNotes));
+    if (view === "lead_history" && allowNotes) return await leadHistory(leadRef);
     if ((view === "calendar" || view === "appointment_notes") && typeof day === "string") {
-      const allowNotes = await digestOf(email.trim().toLowerCase()) === NOTES_OBSERVER;
       if (view === "calendar") return await calendar(day, allowNotes);
       if (!allowNotes || typeof noteRef !== "string" || !/^[a-f0-9]{64}$/.test(noteRef)) return reply({}, 404);
       return await calendar(day, true, noteRef);

@@ -11,7 +11,7 @@ const code = ts.transpileModule(readFileSync("supabase/functions/owner-observer/
 const login={email:"demo@example.com",password:"x".repeat(32)};
 const start="2026-12-17T09:00:00Z";
 const current="f8cd3213-dd94-4b45-b02f-3b5316aaa8e7";
-function fixture({revoked=false,tasks=[],sales=[],items=[],canReadNotes=false,notes=null}={}) {
+function fixture({revoked=false,tasks=[],sales=[],items=[],canReadNotes=false,notes=null,records={}}={}) {
   const calls=[];
   let handler;
   const Deno={serve:fn=>{handler=fn;},env:{get:k=>k==="SUPABASE_URL"?"https://mock.test":"demo"}};
@@ -25,7 +25,9 @@ function fixture({revoked=false,tasks=[],sales=[],items=[],canReadNotes=false,no
       {id:"visible",summary:"Appuntamento",start:{dateTime:start},end:{dateTime:"2026-12-17T09:30:00Z"}},
     ]});
     assert.equal(options.method,undefined);
-    switch(path.pathname.split("/").pop()){
+    const table=path.pathname.split("/").pop();
+    if (records[table]) return Response.json(records[table](path.searchParams));
+    switch(table){
       case "owner_observers": return Response.json(revoked?[]:[{key_digest:createHash("sha256").update(login.password).digest("hex")}]);
       case "profiles":return Response.json([{id:"admin"}]);
       case "google_calendar_connections":return Response.json([{refresh_token:"fixture"}]);
@@ -177,4 +179,65 @@ test("Note: esclude privati, altre pipeline e appuntamenti senza lead, distingue
   sales[0].lead_id="6";
   assert.equal((await run({...notesRequest,noteRef})).status,404);
   assert.equal(calls.filter(c=>c.pathname.endsWith("/leads")).length,1);
+});
+
+const leadRef="3a22c047-1a19-4e31-8552-bda9fc50cbb9";
+test("Scheda pipeline: autorizzazione nominativa, perimetro e controllo dopo lo spostamento",async()=>{
+  for (const [canReadNotes,revoked] of [[false,false],[true,true]]) {
+    const {calls,run}=fixture({canReadNotes,revoked});
+    const response=await run({view:"lead_history",leadRef});
+    assert.ok([403,400].includes(response.status));
+    assert.ok(!calls.some(c=>c.pathname.endsWith("/leads")));
+  }
+  const {calls,run}=fixture({canReadNotes:true});
+  for (const value of ["eq.1","*",null,{},leadRef]) {
+    assert.equal((await run({view:"lead_history",leadRef:value})).status,404);
+  }
+  assert.equal(calls.filter(c=>c.pathname.endsWith("/leads")).length,1);
+  assert.ok(!calls.some(c=>c.pathname.endsWith("/lead_activities")));
+  const moved=fixture({canReadNotes:true,records:{leads:q=>q.get("select")==="id"?[]:[{notes:"Riservata",created_at:start}],
+    lead_activities:()=>[],lead_stage_events:()=>[],contracts:()=>[]}});
+  assert.equal((await moved.run({view:"lead_history",leadRef})).status,404);
+});
+test("Scheda pipeline: note, cambi di fase ed esiti in ordine, nessun accesso a pagamenti o documenti",async()=>{
+  const past="2026-12-10T09:00:00Z";
+  const {calls,run}=fixture({canReadNotes:true,records:{
+    leads:q=>q.has("id")?[{id:leadRef,created_at:past,notes:"Nota condivisa\n\n---\n\nRisposta Instantly\nSEGRETO"}]
+      :[{name:"Centro",id:leadRef,stage_id:"b"}],
+    stages:()=>[{id:"a",name:"Setting"},{id:"b",name:"Discovery"}],
+    lead_stage_events:()=>[{changed_at:start,from_stage_id:"a",to_stage_id:"b",changed_by:"Ettore"}],
+    lead_activities:()=>[
+      {event_type:"discovery_call",outcome:"no_answer",scheduled_at:start,occurred_at:start,created_by:"SEGRETO@esempio.it",note:"SEGRETO"},
+      {event_type:"discovery_call",outcome:"no_show",scheduled_at:start,occurred_at:start},
+      {event_type:"appointment_rescheduled",previous_at:past,new_at:start,occurred_at:past},
+      {event_type:"SEGRETO",outcome:"SEGRETO",created_at:past}],
+    google_sales_appointments:()=>[{appointment_type:"discovery",outcome:"closing_booked",starts_at:start,note:"SEGRETO"}],
+    contracts:()=>[{created_at:past,signed_at:"2026-12-18T12:30:00Z",sign_token:"SEGRETO",body:"SEGRETO"}],
+  }});
+  const board=await (await run({view:"pipeline"})).json();
+  assert.equal(board.leads[0].leadRef,leadRef);
+  assert.ok(!("notes" in board.leads[0]));
+  const result=await run({view:"lead_history",leadRef,client_id:"other",pipeline_id:"other"});
+  assert.equal(result.status,200);
+  assert.equal(result.headers.get("cache-control"),"no-store");
+  const data=await result.json();
+  assert.deepEqual(data.notes,["Nota condivisa"]);
+  assert.equal(data.history[0].title,"Contratto firmato");
+  for (const detail of ["No-show","Disdetta","Setting → Discovery","Svolta · Demo prenotata"])
+    assert.ok(data.history.some(e=>e.detail===detail));
+  assert.ok(data.history.some(e=>e.before===new Date(past).toISOString() && e.scheduled===new Date(start).toISOString()));
+  assert.doesNotMatch(JSON.stringify(data),/SEGRETO|sign_token|lead_id|event_key/);
+  for (const c of calls) {
+    const params=c.searchParams;
+    if(c.pathname.endsWith("/leads") && params.has("id")) {
+      assert.equal(params.get("id"),"eq."+leadRef);
+      assert.equal(params.get("pipeline_id"),"eq."+current);
+    }
+    if (params.has("lead_id")) {
+      assert.equal(params.get("lead_id"),"eq."+leadRef);
+      assert.equal(params.get("client_id"),"eq.fae0d66c-0e93-4e5e-b6f1-82ad0c47674c");
+      assert.doesNotMatch(params.get("select"),/amount|sign_token|body|email|phone|note|value/);
+    }
+    assert.doesNotMatch(c.pathname,/fathom|revenue|google_calendar_connections/);
+  }
 });
