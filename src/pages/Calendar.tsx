@@ -6,7 +6,8 @@ import { crmResult } from "../calendarOutcomes";
 import { useHiddenPipeline } from "../pipelineVisibility";
 import "../calendar-appointments.css";
 import CalendarLeadNotes from "../CalendarLeadNotes";
-import DiscoverySummary from "../DiscoverySummary";
+import DiscoverySummary, { CallRecording, RecordingLink } from "../DiscoverySummary";
+import { callInfo, useFathomWeek, type Recording } from "../fathomCalendar";
 import LeadDateTimePicker from "../LeadDateTimePicker";
 import { AppointmentOutcomeChoices, AppointmentTime } from "../AppointmentFields";
 import { salesPages } from "../salesReportingData";
@@ -527,6 +528,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
   const saleFor = useMemo(() => indexCalendarSales(googleSales), [googleSales]);
   const selectedSale = selected?.kind === "google" ? saleFor(selected.event) : undefined;
   const saleLead = selectedSale?.lead_id ? activeLeads.find(lead => lead.id === selectedSale.lead_id) : undefined;
+  const byGoogleId = new Map(google.map(event => [event.id, event]));
   const displayEvents: DisplayEvent[] = [
     ...visibleTasks.map(task => {
       const result = crmResult(task, callsWithNextStep.has(task.id));
@@ -536,20 +538,28 @@ export default function Calendar({ client, meName, userId, admin = false, header
       return {
         id: `crm-${task.id}`, at: task.due_at, endAt: eventEnd(task).toISOString(),
         title: appointmentSubject(task), subtitle: `${label} · ${status}`, kind: "crm" as const,
+        call: ownerSync && !["cancelled", "absent"].includes(result.state || "") && (task.appointment_type || task.confirmation_for)
+          ? callInfo(task.title, task.lead_id ? leadById.get(task.lead_id) : undefined, byGoogleId.get(task.google_event_id || "")) : undefined,
         state: result.state, badge: result.state && result.label,
         skipAsNext: Boolean(task.completed_at) || isAppointmentClosed(task) || task.appointment_status === "cancelled",
         onOpen: () => openEvent({ kind: "crm", task, lead: task.lead_id ? leadById.get(task.lead_id) || null : null }),
       };
     }),
     ...google.filter(event => !linkedGoogleIds.has(event.id) && !linkedGoogleKeys.has(googleSaleKey(event)) && !calendarTasks.some(task => task.title === event.summary && event.start?.dateTime && Math.abs(new Date(task.due_at).getTime()-new Date(event.start.dateTime).getTime())<60000)).map(event => {
-      const { at, endAt, title, subtitle, kind, state, status, skipAsNext } = googleAppointment(event, saleFor(event));
+      const { at, endAt, title, subtitle, kind, state, status, skipAsNext, sale, changed } = googleAppointment(event, saleFor(event));
       return {
         id: `google-${event.id}`, at, endAt, title, subtitle, kind, state, badge: state && status, skipAsNext, allDay: !event.start?.dateTime,
+        call: ownerSync && event.start?.dateTime && !changed && !["absent", "moved", "cancelled"].includes(state || "")
+          ? callInfo(sale?.title || title, sale?.lead_id ? leadById.get(sale.lead_id) : undefined, event) : undefined,
         onOpen: () => openEvent({ kind: "google", event }),
       };
     }),
     ...sharedCalendarEvents,
   ].filter(event => Number.isFinite(Date.parse(event.at)) && Number.isFinite(Date.parse(event.endAt)));
+  const fathom = useFathomWeek(ownerSync, weekStart, weekEnd, loading || leadLoading, displayEvents);
+  const selectedRecording = selected && fathom.recordings.get(
+    selected.kind === "crm" ? "crm-" + selected.task.id : "google-" + selected.event.id);
+  const schedule = displayEvents.map(event => fathom.recordings.has(event.id) ? { ...event, recorded: true } : event);
   return <div className="page calendar-page">
     <header className="calendar-compact-bar">
       <div><h1>Calendario</h1><span aria-live="polite">{rangeLabel}</span></div>
@@ -580,7 +590,28 @@ export default function Calendar({ client, meName, userId, admin = false, header
     {bookingError && <div className="notice warn" role="status">Prenotazioni di discovery e demo non verificate. Riprova da Opzioni → Aggiorna.</div>}
     {leadLoadError && <div className="notice warn" role="status">La ricerca lead non è disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {loading && <span className="calendar-loading" role="status">Caricamento appuntamenti…</span>}
-    <CalendarSchedule days={days} events={displayEvents} onCreate={openCreate} view={view} onViewChange={setView} />
+    <CalendarSchedule days={days} events={schedule} onCreate={openCreate} view={view} onViewChange={setView} />
+    {fathom.result && <details className="panel fathom-week">
+      <summary>Fathom · {fathom.result.state === "ready"
+        ? fathom.result.linked.length + " call collegate" + (fathom.result.separate.length ? " · " + fathom.result.separate.length + " da verificare" : "")
+        : fathom.result.state === "loading" ? "Sincronizzazione…" : "Sincronizzazione non riuscita"}</summary>
+      <div className="call-notes-bar"><small>Solo tu · Settimana selezionata</small>
+        <button type="button" className="btn small" disabled={fathom.result.state === "loading"} onClick={fathom.refresh}>Aggiorna Fathom</button>
+      </div>
+      {fathom.result.state === "ready" && <>
+        {fathom.result.linked.map(item => {
+          const event = displayEvents.find(row => row.id === item.event);
+          return event && <div className="fathom-row" key={item.event}>
+            <button type="button" onClick={event.onOpen}>{formatDateTime(item.at)} · {event.title}</button>
+            <RecordingLink url={item.url} />
+          </div>;
+        })}
+        {!!fathom.result.separate.length && <p>Registrazioni senza un abbinamento sicuro. Puoi aprirle senza associarle a un lead.</p>}
+        {fathom.result.separate.map((item, index) => <div className="fathom-row" key={index}>
+          <span>{formatDateTime(item.at)} · {item.title}</span><RecordingLink url={item.url} />
+        </div>)}
+      </>}
+    </details>}
     {googleRefreshFailed && <div className="notice warn" role="status">Calendario non aggiornato. Rimane visibile l’ultima versione disponibile. Riprova da Opzioni → Aggiorna.</div>}
     {!saleError && googleSales.some(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()) && <details className="panel google-sales-pending"><summary>Vendite Google registrate · questa settimana</summary>{googleSales.filter(s => s.starts_at >= weekStart.toISOString() && s.starts_at < weekEnd.toISOString()).map(s => <div className="google-sale-row" key={s.id}><div><b>{s.contact_name}</b><small>{formatDateTime(s.starts_at)} · {saleStatus(s)}</small></div><button className="btn" onClick={() => { setSelected(null); setSaleRecord(s); setSaleOpen(true); }}>Apri esito</button></div>)}</details>}
     {saleOpen && (saleRecord || selected?.kind === "google") && <GoogleSaleModal onImported={async warning => {
@@ -595,7 +626,7 @@ export default function Calendar({ client, meName, userId, admin = false, header
       }} />}
     {selected && !saleOpen && <EventDetailsModal key={selected.kind === "crm" ? selected.task.id : selected.event.id}
       meet={bookingFields(selectedGoogleCopy).meet}
-      privateSummary={admin && userId === ETTORE_ID} onSale={() => setSaleOpen(true)} saleDisabled={!!saleError} record={selectedSale}
+      privateSummary={ownerSync} recording={selectedRecording || undefined} onSale={() => setSaleOpen(true)} saleDisabled={!!saleError} record={selectedSale}
       nextBooked={selected.kind === "crm" && callsWithNextStep.has(selected.task.id)}
       stage={stageNameOf(selected.kind === "crm" ? selectedLead : saleLead ?? null)} sales={googleSales}
       saleLead={saleLead} leadLoading={leadLoading} selected={selected.kind === "crm" ? { ...selected, lead: selectedLead } : selected} editing={editingEvent} title={editTitle} startsAt={editStartsAt} note={editNote} error={editError} busy={busy} onClose={() => { setSelected(null); setEditingEvent(false); }} onEdit={beginEdit} onCancelEdit={() => setEditingEvent(false)} onTitle={setEditTitle} onStartsAt={setEditStartsAt} onNote={setEditNote} onSave={() => void saveEventChanges()} onDelete={() => void deleteSelected()} onRebook={() => void rebookFromCalendar()} onBookClosing={bookClosingFromDiscovery} onBookConfirmation={openConfirmationCall} onOutcome={setAppointmentOutcome} canRecordClosingRevenue={admin} canMarkConfirmationLost={!!selectedLead && Boolean(stages.some(stage => stage.pipeline_id === selectedLead.pipeline_id && stage.id !== selectedLead.stage_id && stage.name.trim().toUpperCase() === "LOST"))} onSync={canSyncSelected && selected.kind === "crm" && (!selected.task.google_event_id || isOwnerManagedDiscovery(selected.task) || selectedGoogleTimeMismatch) ? () => void syncSelected() : undefined} />}
@@ -676,6 +707,7 @@ type EventDetailsProps = {
   meet?: string;
   nextBooked: boolean;
   privateSummary: boolean;
+  recording?: Recording;
   selected: Selected;
   editing: boolean;
   title: string;
@@ -708,7 +740,7 @@ type EventDetailsProps = {
 };
 
 function EventDetailsModal({
-  selected, meet, nextBooked, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, stage, sales, leadLoading, privateSummary,
+  selected, meet, nextBooked, editing, title, startsAt, note, error, busy: eventBusy, saleDisabled, record, saleLead, stage, sales, leadLoading, privateSummary, recording,
   onSale, onClose, onEdit, onCancelEdit, onTitle, onStartsAt, onNote, onSave, onDelete, onOutcome, onRebook, onBookClosing, onBookConfirmation, onSync, canMarkConfirmationLost, canRecordClosingRevenue,
 }: EventDetailsProps) {
   const task = selected.kind === "crm" ? selected.task : null;
@@ -771,6 +803,8 @@ function EventDetailsModal({
           {task && meet && <div className="calendar-fact-full"><dt>Videocall</dt><dd><a className="btn small" href={meet} target="_blank" rel="noopener noreferrer">Apri Google Meet</a></dd></div>}
         </dl>
 
+        {privateSummary && recording && <CallRecording key={recording.ticket.split(".")[0]} call={recording}
+          label={task?.confirmation_for ? "Conferma" : kind === "follow_up" ? "Follow-up" : kind ? APPOINTMENT_SHORT_LABELS[kind] : "Registrazione"} />}
         {lead && starts && Number.isFinite(Date.parse(starts)) && <>
           {privateSummary && isClosing && !task?.confirmation_for && !info?.changed &&
             <DiscoverySummary key={lead.id + (task || sale)!.id} leadId={lead.id} source={task ? "crm" : "google"} eventId={(task || sale)!.id} />}

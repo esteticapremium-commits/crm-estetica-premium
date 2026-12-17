@@ -52,9 +52,9 @@ const eventId = 'bbbbbbbb-abcd-abcd-abcd-000000000002';
 const at = '2026-03-20T08:30:00.000Z';
 const demo = '2026-03-25T10:00:00.000Z';
 const title = 'Studio Esempio — Discovery';
-const row = { recording_id: 1, scheduled_start_time: at, meeting_title: title,
+const row = { recording_id: 1, url: 'https://fathom.video/calls/1', scheduled_start_time: at, meeting_title: title,
   calendar_invitees: [{ email: ' LEAD@example.org ' }], default_summary: { markdown_formatted: 'Riepilogo' } };
-async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[row]], valid = true, status = 200, email = 'lead@example.org' } = {}) {
+async function run(t, { request, user = owner, role = 'admin', source = 'crm', pages = [[row]], valid = true, status = 200, email = 'lead@example.org' } = {}) {
   process.env.FATHOM_API_KEY = 'test-fixture';
   delete process.env.VITE_SUPABASE_ANON_KEY;
   let calls = 0;
@@ -65,6 +65,10 @@ async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[
     if (hostname === 'api.fathom.ai') {
       calls++;
       checks.push(opts.headers.authorization === undefined && opts.headers['X-Api-Key'] === 'test-fixture');
+      if (pathname.endsWith('/transcript')) {
+        checks.push(pathname === '/external/v1/recordings/1/transcript');
+        return respond({ transcript: [{ timestamp:'00:01:00', speaker:{ display_name:'Test', email:'hidden' }, text:'Esempio' }] });
+      }
       checks.push(!url.href.includes('example.org') && !url.href.includes(leadId) && q.get('include_summary') === 'true');
       if (status !== 200) return new Response('private failure', { status });
       return respond({ items: pages[calls-1], next_cursor: pages.length > calls ? 'next' : null });
@@ -88,9 +92,10 @@ async function run(t, { user = owner, role = 'admin', source = 'crm', pages = [[
   const host = 'crm-estetica-premium.vercel.app';
   const res = { setHeader(k,v) { this.cache = v; }, status(n) { this.code = n; return this; }, json(data) { this.data = data; } };
   await handler({ method: 'POST', headers: { authorization: 'Bearer fixture', apikey: 'anon', host, origin: 'https://' + host },
-    body: { leadId, eventId, source } }, res);
+    body: request || { leadId, eventId, source } }, res);
   assert.equal(res.cache, 'private, no-store');
   assert.ok(checks.every(Boolean));
+  t.mock.restoreAll();
   return { calls, code: res.code, ...res.data };
 }
 test('Anche un altro admin viene escluso prima di interrogare Fathom', async t => {
@@ -98,8 +103,14 @@ test('Anche un altro admin viene escluso prima di interrogare Fathom', async t =
 });
 test('Ruolo revocato', async t => assert.equal((await run(t, { role: 'seller' })).code, 403));
 test('Demo non collegata al lead', async t => assert.equal((await run(t, { valid: false })).calls, 0));
-test('Demo CRM, ultima Discovery Google, solo testo e data', async t => {
-  assert.deepEqual(await run(t), { code: 200, calls: 1, state: 'ready', at, summary: 'Riepilogo' });
+test('Demo CRM, ultima Discovery Google, link privato e trascrizione su richiesta', async t => {
+  const { ticket, ...data } = await run(t);
+  assert.deepEqual(data, { code: 200, calls: 1, state: 'ready', at, summary: 'Riepilogo', url: row.url });
+  assert.match(ticket, /^1[.]/);
+  const response = await run(t, {request: {mode:'transcript', ticket}});
+  assert.deepEqual(response.lines, [{time:'00:01:00',speaker:'Test',text:'Esempio'}]);
+  assert.equal((await run(t, {request: {mode:'transcript', ticket:'2' + ticket.slice(1)}})).calls,0);
+  assert.equal((await run(t, {request: {mode:'transcript', ticket},user:leadId})).code,403);
 });
 test('Demo Google con titolo e orario esatti senza email', async t => {
   assert.equal((await run(t, { source: 'google', email: null })).state, 'ready');
@@ -113,4 +124,51 @@ test('Due registrazioni su pagine diverse sono ambigue', async t => {
 });
 test('Errore Fathom senza esporre contenuto', async t => {
   assert.deepEqual(await run(t, { status: 500 }), { code: 503, state: 'unavailable', calls: 1 });
+});
+
+const event = {id:'crm-1',at:Date.parse(at),title:'Studio Esempio — Closing video',name:'Studio Esempio'};
+const week = (...events) => ({mode:'week',from:Date.parse(at)-3600000,to:Date.parse(at)+86400000,events});
+test('Settimana privata con Closing e Discovery, senza duplicare le registrazioni paginate', async t=>{
+  const closing={...row,meeting_title:event.title,calendar_invitees:[]};
+  const disco={...event,id:'google-a',at:event.at+3600000,title,email:'lead@example.org'};
+  const other={...row,recording_id:2,url:'https://fathom.video/calls/2',scheduled_start_time:new Date(disco.at).toISOString()};
+  const data=await run(t,{request:week(event,disco),pages:[[closing],[closing,other]]});
+  assert.deepEqual(data.linked.map(c=>[c.event,c.url]),[[disco.id,other.url],[event.id,closing.url]]);
+  assert.equal(data.separate.length,0);
+  assert.equal((await run(t,{request:week(event),user:leadId})).calls,0);
+  assert.equal((await run(t,{request:week(event),role:'seller'})).calls,0);
+});
+test('Link Meet esatto con titolo diverso, niente abbinamenti per solo orario o email in conflitto',async t=>{
+  const meet='https://meet.google.com/abc-defg-hij';
+  const pages=[[{...row,meeting_url:meet}]];
+  const data=await run(t,{request:week({...event,meet}),pages});
+  assert.equal(data.linked.length,1);
+  for (const candidate of [event,{...event,meet,email:'altro@example.org'},{...event,title,meet:meet+'a'}]) {
+    const {linked,separate}=await run(t,{request:week(candidate),pages});
+    assert.equal(linked.length,0);
+    assert.deepEqual(separate,[{title,at,url:row.url}]);
+  }
+});
+test('Doppia corrispondenza in entrambe le direzioni resta separata',async t=>{
+  const c={...event,title};
+  const first=await run(t,{request:week(c,{...c,id:'second'})});
+  assert.equal(first.linked.length,0);
+  assert.equal(first.separate.length,1);
+  const second=await run(t,{request:week(c),pages:[[row,{...row,recording_id:2}]]});
+  assert.equal(second.linked.length,0);
+  assert.equal(second.separate.length,2);
+});
+test('Il link funziona anche senza riepilogo, non usa mai share_url o URL esterni',async t=>{
+  const data=await run(t,{pages:[[{...row,default_summary:null,share_url:'https://fathom.video/share/xxx'}]]});
+  assert.equal(data.url,row.url);
+  assert.equal(data.summary,'');
+  for(const url of ['https://fathom.video/share/xxx','https://fathom.video.example.org/calls/1','javascript:alert(1)']){
+    const result=await run(t,{pages:[[{...row,url}]]});
+    assert.equal(result.url,undefined);
+  }
+});
+test('La settimana esclude registrazioni fuori intervallo e limita la ricerca',async t=>{
+  const data=await run(t,{request:week(event),pages:[[{...row,scheduled_start_time:demo}]]});
+  assert.equal(data.linked.length+data.separate.length,0);
+  assert.equal((await run(t,{request:{...week(event),from:0}})).calls,0);
 });

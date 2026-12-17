@@ -435,3 +435,46 @@
   background: #176044;
   border-color: #176044;
 }
+
+.calendar-page .fathom-play { display: inline-block; vertical-align: -1px; margin-right: 4px; color: var(--ep-brand); }
+.calendar-page .fathom-week { font-size: 14px; padding: 14px 18px; min-width: 0; }
+.fathom-week summary { cursor: pointer; color: var(--ep-brand); font-weight: 650; }
+.fathom-week .call-notes-bar { margin: 10px 0; }
+.fathom-controls, .fathom-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fathom-row { padding: 8px 0; border-top: 1px solid var(--ep-border); }
+.fathom-row > :first-child { flex: 1 1 210px; overflow-wrap: anywhere; }
+.fathom-controls [role=group] {
+  display: flex;
+  border-radius: 12px;
+  padding: 3px;
+  background: var(--ep-surface, white);
+  max-width: 100%;
+}
+.fathom-controls button, .fathom-row button, .calendar-page a.fathom-open {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ep-brand);
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 10px;
+  text-align: left;
+}
+.fathom-row button { padding-left: 0; }
+.fathom-controls button[aria-pressed=true] { color: white; background: var(--ep-brand); }
+.calendar-page a.fathom-open { text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.calendar-page a.fathom-open:hover, .fathom-row button:hover { background: var(--ep-surface-muted); }
+.private-discovery .call-note-list strong { font-size: 13px; color: var(--ep-brand); }
+@media (max-width: 560px) {
+  .fathom-controls button, .calendar-page a.fathom-open { padding: 12px 8px; }
+  .fathom-controls [role=group] { flex: 1 1 100%; }
+  .fathom-controls button { flex: 1; text-align: center; }
+}

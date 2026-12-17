@@ -12,6 +12,8 @@ export type DisplayEvent = {
   kind: "crm" | "google" | "owner";
   state?: CalendarState;
   badge?: string;
+  recorded?: boolean;
+  call?: ReturnType<typeof import("./fathomCalendar").callInfo>;
   allDay?: boolean;
   skipAsNext?: boolean;
   onOpen: () => void;
@@ -33,7 +35,7 @@ const signs: Record<CalendarState, string> = { won: "✓", held: "✓", negative
 export function EventButton({ event, compact = false }: { event: DisplayEvent; compact?: boolean }) {
   const time = event.allDay ? "Tutto il giorno" : timeFormat.format(new Date(event.at));
   return <button type="button" className={`schedule-event ${event.kind}${compact ? " compact" : ""}`}
-    data-state={event.state} onClick={event.onOpen} title={[event.title, event.subtitle].join(" · ")} aria-label={`${time} · ${event.title} · ${event.subtitle}`}>
+    data-state={event.state} onClick={event.onOpen} title={[event.title, event.subtitle, event.recorded && "Fathom"].filter(Boolean).join(" · ")} aria-label={`${time} · ${event.title} · ${event.subtitle}${event.recorded ? " · Fathom" : ""}`}>
     <span className="calendar-time-row">
       <time dateTime={event.at}>{time}</time>
       {event.state && event.badge && <span className="calendar-result">
@@ -41,7 +43,9 @@ export function EventButton({ event, compact = false }: { event: DisplayEvent; c
         <span>{compact ? event.badge.split(" · ")[0] : event.badge}</span>
       </span>}
     </span>
-    <b>{event.title}</b>
+    <b>{event.recorded && <svg className="fathom-play" aria-hidden="true" width="13" height="13" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M6 4.5v7L12 8Z" fill="white"/>
+    </svg>}{event.title}</b>
     {!compact && <small>{event.badge ? event.subtitle.split(" · ")[0] : event.subtitle}</small>}
   </button>;
 }

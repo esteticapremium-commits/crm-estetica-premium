@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 const owner = 'cc9de596-9011-4d70-b3f5-4c5e49f6cec3';
 const origin = 'https://crm-estetica-premium.vercel.app';
 const db = 'https://mvujbtygcmowkbvoqcgp.supabase.co';
@@ -10,46 +11,130 @@ const tables = {
 const normalized = value => String(value || '').trim().toLowerCase();
 const words = value => normalized(value).replace(/[^\p{L}\d]+/gu, ' ').trim();
 
-function matches(meeting, discovery, lead) {
+function meetCode(value) {
+  return normalized(value).match(/^https:\/\/meet\.google\.com\/([a-z0-9-]+)(?:[/?#]|$)/)?.[1];
+}
+
+function matches(meeting, event) {
   const scheduled = Date.parse(meeting.scheduled_start_time);
   const recorded = Date.parse(meeting.recording_start_time);
-  const scheduledMatch = Math.abs(scheduled - discovery.at) <= 60000;
-  if (!scheduledMatch && (Number.isFinite(scheduled) || !(Math.abs(recorded - discovery.at) <= 15 * 60000))) return false;
-  const email = normalized(lead.email);
+  const scheduledMatch = Math.abs(scheduled - event.at) <= 60000;
+  if (!scheduledMatch && (Number.isFinite(scheduled) || !(Math.abs(recorded - event.at) <= 15 * 60000))) return false;
+  const code = meetCode(event.meet);
+  const recordingCode = meetCode(meeting.meeting_url);
+  if (code && recordingCode && code !== recordingCode) return false;
+  const email = normalized(event.email);
   const invitees = (meeting.calendar_invitees || []).map(i => normalized(i.email)).filter(e =>
     e && e !== normalized(meeting.recorded_by?.email) && !e.endsWith('@estetica-premium.it'));
-  if (email && invitees.length) return invitees.includes(email);
-  // Some calls use only a Meet link. Require the exact calendar title, time and a distinctive lead name.
-  const title = words(discovery.title);
-  const name = words(lead.name);
-  return scheduledMatch && name.length >= 8 && name.includes(' ') && /\bdiscovery\b/.test(title)
-    && (' ' + title + ' ').includes(' ' + name + ' ') && title === words(meeting.meeting_title || meeting.title);
+  if (email && invitees.length && !invitees.includes(email)) return false;
+  if (code && recordingCode) return true;
+  if (email && invitees.includes(email)) return true;
+  // Never rely on time alone. For calls without guests require a distinctive exact title.
+  const name = words(event.name);
+  return scheduledMatch && [event.title, event.googleTitle].some(raw => {
+    const title = words(raw);
+    if (!title || title !== words(meeting.meeting_title || meeting.title)) return false;
+    const subject = title.replace(/\b(discovery|demo|video|closing|telefonica|telefonico|setting|follow up|call|appuntamento|conferma|riunione|estetica premium)\b/g, ' ').trim();
+    if (subject.length < 6) return false;
+    if (name) return name.length >= 5 && (' ' + title + ' ').includes(' ' + name + ' ');
+    return subject.length >= 10 && subject.includes(' ');
+  });
+}
+
+function recordingLink(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !['fathom.video', 'app.fathom.video', 'fathom.ai', 'app.fathom.ai'].includes(url.host)
+      || url.username || url.password || !/^\/(?:calls\/|recordings\/)?[a-zA-Z0-9_-]+\/?$/.test(url.pathname)) return;
+    return url.origin + url.pathname;
+  } catch { return; }
+}
+
+const proof = (key, id, expiry) => createHmac('sha256', key)
+  .update('crm-transcript:v1:' + owner + ':' + id + ':' + expiry).digest('hex');
+
+function recording(meeting, key, at) {
+  const id = String(meeting.recording_id);
+  const expiry = Date.now() + 2 * 3600000;
+  return {
+    at: new Date(at).toISOString(),
+    url: recordingLink(meeting.url),
+    ticket: id + '.' + expiry + '.' + proof(key, id, expiry),
+    summary: meeting.default_summary?.markdown_formatted?.trim() || '',
+  };
+}
+
+async function transcript(ticket, key, signal) {
+  const parts = typeof ticket === 'string' && ticket.match(/^(\d{1,20})\.(\d{13})\.([a-f0-9]{64})$/);
+  if (!parts || Number(parts[2]) <= Date.now() ||
+    !timingSafeEqual(Buffer.from(parts[3]), Buffer.from(proof(key, parts[1], parts[2])))) return { state: 'expired' };
+  const url = new URL('https://api.fathom.ai/external/v1/recordings/' + parts[1] + '/transcript');
+  const response = await fetch(url, { signal, redirect: 'error', headers: { 'X-Api-Key': key } });
+  if (response.status === 404 || response.status === 202) return { state: 'pending' };
+  if (!response.ok) throw new Error('Transcript');
+  const data = await response.json();
+  const lines = (data.transcript || []).filter(line => typeof line.text === 'string' && line.text.trim()).map(line => ({
+    time: String(line.timestamp || ''), speaker: String(line.speaker?.display_name || ''), text: line.text,
+  }));
+  return lines.length ? { state: 'ready', lines } : { state: 'pending' };
+}
+
+async function listMeetings(start, end, key, signal) {
+  const url = new URL('https://api.fathom.ai/external/v1/meetings');
+  url.searchParams.set('created_after', new Date(start - 7200000).toISOString());
+  url.searchParams.set('created_before', new Date(end + 86400000).toISOString());
+  url.searchParams.set('include_summary', 'true');
+  const found = new Map();
+  for (let page = 0; page < 10; page++) {
+    const response = await fetch(url, { signal, redirect: 'error', headers: { 'X-Api-Key': key } });
+    if ([401, 403].includes(response.status)) return { state: 'connection' };
+    if (!response.ok) throw new Error('Fathom');
+    const data = await response.json();
+    for (const meeting of data.items) {
+      if (/^\d{1,20}$/.test(String(meeting.recording_id))) found.set(String(meeting.recording_id), meeting);
+    }
+    if (!data.next_cursor) return { meetings: [...found.values()] };
+    url.searchParams.set('cursor', data.next_cursor);
+  }
+  return { state: 'unavailable' };
+}
+
+async function syncWeek(body, key, signal) {
+  const { from, to, events } = body;
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from || to - from > 8 * 86400000 ||
+      from < 0 || from > Date.now() || !Array.isArray(events) || events.length > 500) return { state: 'unavailable' };
+  const candidates = events.filter(e => e && typeof e.id === 'string' && Number.isFinite(e.at)
+    && e.at >= from && e.at < to && e.at <= Date.now());
+  const data = await listMeetings(from, Math.min(to, Date.now()), key, signal);
+  if (!data.meetings) return data;
+  const items = data.meetings.flatMap(meeting => {
+    const scheduled = Date.parse(meeting.scheduled_start_time);
+    const at = Number.isFinite(scheduled) ? scheduled : Date.parse(meeting.recording_start_time);
+    if (!(at >= from && at < to && at <= Date.now())) return [];
+    return [{ meeting, at, eligible: candidates.filter(event => matches(meeting, event)) }];
+  });
+  // Require uniqueness in both directions. Two calls in the same slot must never overwrite one another.
+  const counts = new Map();
+  for (const item of items) for (const e of item.eligible) counts.set(e.id, (counts.get(e.id) || 0) + 1);
+  const linked = [], separate = [];
+  for (const { meeting, at, eligible } of items.sort((a,b) => b.at - a.at)) {
+    if (eligible.length === 1 && counts.get(eligible[0].id) === 1) {
+      linked.push({ event: eligible[0].id, ...recording(meeting, key, at) });
+    } else {
+      separate.push({ title: meeting.meeting_title || meeting.title || 'Call Fathom',
+        at: new Date(at).toISOString(), url: recordingLink(meeting.url) });
+    }
+  }
+  return { state: 'ready', linked, separate };
 }
 
 async function findSummary(discovery, lead, key, signal) {
-  const url = new URL('https://api.fathom.ai/external/v1/meetings');
-  url.searchParams.set('created_after', new Date(discovery.at - 7200000).toISOString());
-  url.searchParams.set('created_before', new Date(discovery.at + 86400000).toISOString());
-  url.searchParams.set('include_summary', 'true');
-  const found = new Map();
-  for (let page = 0; page < 5; page++) {
-    const response = await fetch(url, { signal, redirect: 'error', headers: { 'X-Api-Key': key } });
-    if ([401, 403].includes(response.status)) return { state: 'connection' };
-    if (!response.ok) { console.warn('Discovery provider', response.status); throw new Error('Fathom'); }
-    const data = await response.json();
-    for (const meeting of data.items) {
-      if (!meeting.recording_id || !matches(meeting, discovery, lead)) continue;
-      found.set(meeting.recording_id, meeting.default_summary?.markdown_formatted?.trim());
-    }
-    if (found.size > 1) return { state: 'ambiguous' };
-    if (!data.next_cursor) {
-      if (!found.size) return { state: 'unmatched' };
-      const [summary] = found.values();
-      return summary ? { state: 'ready', at: new Date(discovery.at).toISOString(), summary } : { state: 'pending' };
-    }
-    url.searchParams.set('cursor', data.next_cursor);
-  }
-  return { state: 'ambiguous' };
+  const data = await listMeetings(discovery.at, discovery.at, key, signal);
+  if (!data.meetings) return data;
+  const found = data.meetings.filter(meeting => matches(meeting, { ...discovery, ...lead }));
+  if (found.length > 1) return { state: 'ambiguous' };
+  if (!found.length) return { state: 'unmatched' };
+  return { state: 'ready', ...recording(found[0], key, discovery.at) };
 }
 
 export default async function handler(req, res) {
@@ -63,8 +148,9 @@ export default async function handler(req, res) {
   if (req.headers.origin !== origin || req.headers.host !== new URL(origin).host) return fail(403, 'origin');
   const authorization = req.headers.authorization || '';
   if (!/^Bearer [\w.-]+$/.test(authorization)) return fail(401);
-  const { eventId, leadId, source } = req.body || {};
-  if (![leadId, eventId].every(id => typeof id === 'string' && uuid.test(id)) || !['crm','google'].includes(source)) return fail(400);
+  const { eventId, leadId, source, mode = 'previous' } = req.body || {};
+  if (!['week','previous','transcript'].includes(mode)) return fail(400);
+  if (mode === 'previous' && (![leadId, eventId].every(id => typeof id === 'string' && uuid.test(id)) || !['crm','google'].includes(source))) return fail(400);
   const signal = AbortSignal.timeout(14000);
   // Vite may use the CRM's fallback public anon key when no runtime env is present.
   const apikey = process.env.VITE_SUPABASE_ANON_KEY?.trim() || req.headers.apikey;
@@ -85,6 +171,8 @@ export default async function handler(req, res) {
     if (profile?.role !== 'admin') return fail(403, 'role');
     const key = process.env.FATHOM_API_KEY?.trim();
     if (!key) return res.status(200).json({ state: 'connection' });
+    if (mode === 'week') return res.status(200).json(await syncWeek(req.body, key, signal));
+    if (mode === 'transcript') return res.status(200).json(await transcript(req.body.ticket, key, signal));
     // Both dates and the identity are resolved with the signed-in user's database permissions.
     const { table, date } = tables[source];
     const [demo] = await rows(table, {
