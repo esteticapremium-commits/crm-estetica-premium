@@ -31,3 +31,20 @@ export function canConfirmDiscovery(state: SetterStage, value: string,
   return canScheduleDiscovery(state) && slot?.time === value && slot.status === "free"
     && romeAppointmentTime(value) > now;
 }
+
+type DiscoveryLead = {
+  lead_id: string; name: string | null; state: SetterStage;
+  discovery_at: string | null; discovery_status: string | null;
+};
+
+export function bookedDiscoveries<T extends DiscoveryLead>(queue: T[]) {
+  return queue.filter((lead): lead is T & { discovery_at: string } =>
+    lead.state === "booked" && !!lead.discovery_at && Number.isFinite(Date.parse(lead.discovery_at))
+    && lead.discovery_status !== "cancelled")
+    .sort((a,b) => Date.parse(a.discovery_at) - Date.parse(b.discovery_at));
+}
+
+export function canCopyMeet(lead: DiscoveryLead, now = Date.now()) {
+  return lead.state === "booked" && ["scheduled","rescheduled"].includes(lead.discovery_status || "")
+    && !!lead.discovery_at && Date.parse(lead.discovery_at) + 30 * 60_000 > now;
+}

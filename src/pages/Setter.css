@@ -187,3 +187,23 @@
   .setter-page .setter-drop-targets > [data-blocked="true"] { opacity:.46; }
   .setter-page .setter-drop-targets > [data-over="true"][data-blocked="false"] { background:var(--ep-brand); color:white; }
 }
+
+.setter-tabs {
+  display: flex; padding: 4px; gap: 4px; width: min(100%, 360px); margin-bottom: 14px;
+  background: var(--ep-surface, white); border: 1px solid var(--ep-border); border-radius: 14px;
+}
+.setter-tabs button {
+  flex: 1; background: transparent; color: var(--ep-muted); border: 0; border-radius: 11px;
+  min-height: 42px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.setter-tabs button[aria-pressed="true"] { background: var(--ep-brand); color: white; }
+.setter-agenda { min-width: 0; }
+.setter-upcoming {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 16px; width: 100%; padding: 14px 16px; margin-bottom: 12px; text-align: left;
+  border: 1px solid var(--ep-border); border-radius: 14px; background: var(--ep-brand-faint, #fff8f8);
+  color: var(--ep-brand); font: inherit; font-size: 14px; overflow-wrap: anywhere; cursor: pointer;
+}
+.setter-meet { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-size: 13px; }
+.setter-meet label, .setter-meet input { width: 100%; min-width: 0; }
+.setter-meet .btn { min-height: 44px; }

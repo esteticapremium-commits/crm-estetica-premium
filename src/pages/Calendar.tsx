@@ -263,7 +263,31 @@ export default function Calendar({ client, meName, userId, admin = false, header
   // lo deduciamo, lasciando al venditore la possibilità di correggere.
   const audience = appointmentType === "setting" ? "lead" : audienceOverride ?? defaultAudience(stageNameOf(leadId ? leadById.get(leadId) || null : null));
   const rangeLabel = `${weekStart.toLocaleDateString("it-IT", { day: "numeric", month: "short" })} – ${new Date(weekEnd.getTime() - 86400000).toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" })}`;
-  async function connect() { setBusy(true); setError(null); try { await connectGoogleCalendar(); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Collegamento non riuscito."); } setBusy(false); }
+  async function connect(withMeet = false) {
+    setBusy(true); setError(null); setSyncNotice("");
+    try {
+      await connectGoogleCalendar(ownerSync && withMeet);
+      await load();
+      if (ownerSync && withMeet) {
+        const sample = tasks.find(t => t.setter_id && t.lead_id && t.appointment_type === "discovery"
+          && t.google_event_id && !t.completed_at && Date.parse(t.due_at) > Date.now()
+          && ["scheduled","rescheduled"].includes(t.appointment_status || ""));
+        if (!sample) {
+          setSyncNotice("Google ricollegato. Il CRM verificherà l’accesso prima di rendere copiabile il link di ogni discovery.");
+          return;
+        }
+        const { data, error } = await withTimeout(supabase.functions.invoke("setter-calendar-booking", {
+          body: { action: "verifyMeet", contactId: sample.lead_id, setterId: sample.setter_id, start: sample.due_at },
+        }), 25_000);
+        if (error || !data?.protected) {
+          const details = await error?.context?.json?.().catch(() => undefined);
+          throw new Error(details?.error || "Impossibile verificare Google Meet. La copia del link resta bloccata.");
+        }
+        setSyncNotice("Google Meet collegato. Accesso con approvazione verificato sulla discovery del " + formatDateTime(sample.due_at) + ".");
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Collegamento non riuscito."); }
+    finally { setBusy(false); }
+  }
   function shiftWeek(amount: number) { setSyncNotice(""); setSelected(null); setOwnerEvent(null); setWeekStart((current) => { const next = new Date(current); next.setDate(next.getDate() + amount * 7); return next; }); }
   function openCreate(date = new Date(), prefill?: { type: AppointmentType; leadId?: string | null; title: string; audience?: AppointmentAudience | null; previousOutcomeKey?: string; startsAt?: Date; confirmationClosingId?: string }) {
     setSyncNotice("");
@@ -578,6 +602,8 @@ export default function Calendar({ client, meName, userId, admin = false, header
           {headerTools}
           <button className="btn" type="button" onClick={() => { if (menu.current) menu.current.open = false; openCreate(); }}>+ Nuovo appuntamento</button>
           <button className="btn" type="button" disabled={loading} onClick={() => { if (menu.current) menu.current.open = false; setSyncNotice(""); void load(); }}>Aggiorna</button>
+          {ownerSync && googleCalendarConfigured() && <button className="btn" type="button" disabled={busy}
+            onClick={() => { if (menu.current) menu.current.open = false; void connect(true); }}>Collega Google Meet</button>}
           {googleCalendarConfigured() ? <button className="btn" type="button" disabled={busy} onClick={() => { if (menu.current) menu.current.open = false; void connect(); }}>{googleCalendarConnected() ? "Google collegato" : "Collega Google Calendar"}</button> : <small>Google Calendar da configurare</small>}
         </div>
       </details>

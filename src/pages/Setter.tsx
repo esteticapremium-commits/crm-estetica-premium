@@ -1,5 +1,6 @@
 import { matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
-import { canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
+import SetterAgenda from "./SetterAgenda";
+import { canCopyMeet, bookedDiscoveries, canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable,
   useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -46,7 +47,58 @@ async function setterCalendarRequest(body: Record<string, unknown>) {
       occupied: details?.available === false,
     });
   }
-  return data as { booked?: boolean; day?: string; slots?: string[] };
+  return data as { booked?: boolean; day?: string; slots?: string[]; meetUrl?: string | null; pending?: boolean };
+}
+
+function SetterMeet({ id, start }: { id: string; start: number }) {
+  const [link, setLink] = useState("");
+  const [message, setMessage] = useState("");
+  const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    setMessage(""); setLink(""); setCopy("ready");
+    async function read(attempt: number) {
+      try {
+        const result = await setterCalendarRequest({ action: "meet", contactId: id, start: new Date(start).toISOString() });
+        if (!active) return;
+        if (result.meetUrl) {
+          setLink(result.meetUrl);
+          // A drawer left open is not a permanent authorization to copy a stale link.
+          timer = window.setTimeout(() => {
+            setLink(""); setMessage("Verifica di nuovo il link Meet prima di copiarlo.");
+          }, 120_000);
+        }
+        else if (result.pending && attempt < 2) timer = window.setTimeout(() => void read(attempt + 1), 1500 * (attempt + 1));
+        else setMessage(result.pending ? "Google sta preparando il link Meet." : "Link Meet non disponibile per questa discovery.");
+      } catch (reason) {
+        if (active) setMessage(errorMessage(reason));
+      }
+    }
+    void read(0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [id, start, reload]);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopy("copied");
+    } catch { setCopy("manual"); }
+  }
+
+  return <div className="setter-meet" aria-live="polite">
+    {link ? <>
+      <button type="button" className="btn primary" onClick={() => void copyLink()}>Copia link Meet</button>
+      {copy === "copied" && <span>Link copiato ✓</span>}
+      {copy === "manual" && <label>Seleziona e copia il link
+        <input readOnly value={link} onFocus={event => event.currentTarget.select()} />
+      </label>}
+    </> : message ? <>
+      <span>{message}</span>
+      <button type="button" className="btn" onClick={() => setReload(value => value + 1)}>Riprova</button>
+    </> : <span>Recupero link Meet…</span>}
+  </div>;
 }
 
 async function readSetterWorkspace(clientId: string, from: string, to: string, setterId: string | null = null) {
@@ -77,6 +129,8 @@ const settingCollision: CollisionDetection = args => {
 
 export default function Setter({ clientId, admin, monitorId, entries }: SetterProps) {
   const [workspace, setWorkspace] = useState<Workspace>();
+  const [agenda, setAgenda] = useState(false);
+  const bookings = useMemo(() => bookedDiscoveries(workspace?.queue || []), [workspace]);
   const [lastUpdated, setLastUpdated] = useState(0);
   const [period, setPeriod] = useState<"today" | "week" | "month">("today");
   const [metricsOpen, setMetricsOpen] = useState(false);
@@ -169,9 +223,9 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
     else if (filters || board.current.scrollLeft === 0) {
       board.current.scrollLeft += column.getBoundingClientRect().left - board.current.getBoundingClientRect().left;
     }
-  }, [firstMatch, list, priority, filters]);
+  }, [firstMatch, list, priority, filters, agenda]);
   const assignedIds = new Set(workspace?.queue.map(lead => lead.lead_id));
-  const navigation = sequence.filter(id => assignedIds.has(id));
+  const navigation = agenda ? bookings.map(lead => lead.lead_id) : sequence.filter(id => assignedIds.has(id));
   const index = activeLeadId ? navigation.indexOf(activeLeadId) : -1;
 
   function openLead(id: string, action: SetterAction | "" = "") {
@@ -252,6 +306,12 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
       <div className="setter-tools"><SetterInstructions /></div>
     </header>}
     {error && <p className="notice err" role="alert">{error}</p>}
+    {!admin && <nav className="setter-tabs" aria-label="Viste setting">
+      <button type="button" aria-pressed={!agenda} onClick={() => setAgenda(false)}>Pipeline</button>
+      <button type="button" aria-pressed={agenda} onClick={() => setAgenda(true)}>Le mie discovery</button>
+    </nav>}
+    {!admin && agenda ? (workspace ? <SetterAgenda bookings={bookings} onOpen={id => openLead(id)} />
+      : loading && <p role="status">Caricamento discovery…</p>) : <>
     <div className="board-wrap premium">
       <div className="pipeline-view-toolbar pipeline-unified-toolbar" aria-label="Strumenti pipeline">
         <span className="board-lead-total" role="status">{ordered.length} lead {filters ? "visibili" : "assegnati"}</span>
@@ -316,6 +376,7 @@ export default function Setter({ clientId, admin, monitorId, entries }: SetterPr
       </DndContext>)}
     </div>
     {metrics}
+    </>}
     {!admin && pickedLead && <SetterMoveDialog lead={pickedLead} onClose={() => setPickId(undefined)}
       onChoose={target => { setPickId(undefined); void moveLead(pickedLead.lead_id, target); }} />}
     {activeLead && <SetterLeadDialog key={activeLead.lead_id} clientId={clientId} lead={activeLead} admin={admin} feedback={workFeedback} initialAction={initialAction}
@@ -578,6 +639,8 @@ function SetterLeadDialog({ clientId, lead, admin, feedback, initialAction, inde
             {lead.discovery_at && <div className="lead-appointment-overview-row">
               <span><strong>Discovery</strong><small>{romeStamp(lead.discovery_at)} · {lead.seller_name}</small></span>
             </div>}
+            {!admin && lead.discovery_at && canCopyMeet(lead) &&
+              <SetterMeet key={Date.parse(lead.discovery_at)} id={lead.lead_id} start={Date.parse(lead.discovery_at)} />}
             {lead.callback_at && <div className="lead-appointment-overview-row">
               <span><strong>Da richiamare</strong><small>{romeStamp(lead.callback_at)} · {lead.setter_name}</small></span>
             </div>}

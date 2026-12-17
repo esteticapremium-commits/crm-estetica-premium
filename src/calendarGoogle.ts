@@ -50,13 +50,16 @@ export async function ensureGoogleCalendarConnection() {
 }
 
 /** Il venditore autorizza solo il proprio calendario Google, nel suo browser. */
-export async function connectGoogleCalendar() {
+export async function connectGoogleCalendar(withMeet = false) {
   if (!CLIENT_ID) throw new Error("Configurazione Google Calendar mancante.");
   await loadScript();
   return new Promise<void>((resolve, reject) => {
     const client = (window as any).google.accounts.oauth2.initCodeClient({
       client_id: CLIENT_ID,
-      scope: "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy",
+      scope: "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy"
+        + (withMeet ? " https://www.googleapis.com/auth/meetings.space.settings" : ""),
+      ...(withMeet ? { hint: OWNER_CALENDAR_ID } : {}),
+      error_callback: () => reject(new Error("Collegamento Google interrotto. Riprova.")),
       ux_mode: "popup",
       access_type: "offline",
       prompt: "consent",

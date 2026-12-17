@@ -102,6 +102,42 @@ function matchesBooking(event: any, id: string, start: string, end: string) {
     Date.parse(event.end?.dateTime) === Date.parse(end);
 }
 
+const OWNER_ID = "cc9de596-9011-4d70-b3f5-4c5e49f6cec3";
+const CLIENT_ID = "fae0d66c-0e93-4e5e-b6f1-82ad0c47674c";
+
+function meetLink(event: { hangoutLink?: string; conferenceData?: {
+  entryPoints?: { entryPointType?: string; uri?: string }[];
+} }) {
+  const video = event.conferenceData?.entryPoints?.find(point => point.entryPointType === "video");
+  for (const candidate of [event.hangoutLink, video?.uri]) {
+    const link = typeof candidate === "string" && candidate.match(/^(https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3})(?:[?#].*)?$/);
+    if (link) return link[1];
+  }
+  return null;
+}
+
+type MeetingSpace = {
+  name?: string; meetingUri?: string;
+  config?: { accessType?: string; moderation?: string };
+};
+
+// RESTRICTED still lets Calendar invitees bypass knocking. These are link-only discoveries.
+async function requireAdmission(token: string, link: string) {
+  const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  const root = "https://meet.googleapis.com/v2/";
+  const read = await boundedFetch(root + "spaces/" + link.split("/").pop(), { headers });
+  if (!read.ok) return false;
+  const space: MeetingSpace = await read.json();
+  if (space.meetingUri !== link || !space.name || !/^spaces\/[a-zA-Z0-9_-]+$/.test(space.name)) return false;
+  const protectedSpace = (result: MeetingSpace) => result.name === space.name && result.meetingUri === link
+    && result.config?.accessType === "RESTRICTED" && result.config?.moderation === "ON";
+  if (protectedSpace(space)) return true;
+  const changed = await boundedFetch(root + space.name + "?updateMask=config.accessType,config.moderation", {
+    method: "PATCH", headers, body: JSON.stringify({ config: { accessType: "RESTRICTED", moderation: "ON" } }),
+  });
+  return changed.ok && protectedSpace(await changed.json());
+}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return reply({});
   if (request.method !== "POST") return reply({ error: "Metodo non consentito" }, 405);
@@ -119,15 +155,6 @@ Deno.serve(async request => {
     const listing = payload?.action === "slots";
     const day = payload?.day;
     const startMs = typeof payload?.start === "string" ? Date.parse(payload.start) : NaN;
-    if ((!booking && !listing && payload?.action !== "availability") ||
-      typeof payload.contactId !== "string" || !UUID.test(payload.contactId) ||
-      typeof payload.databaseContact !== "boolean" ||
-      ((listing || day !== undefined) && (payload.databaseContact || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day))) ||
-      (!listing && (!Number.isFinite(startMs) || startMs <= Date.now())) ||
-      (booking && (!UUID.test(payload.requestId ?? "") || typeof payload.recordCall !== "boolean" ||
-        typeof payload.note !== "string" || payload.note.length > 3000))) {
-      return reply({ error: "Dati della Discovery non validi." }, 400);
-    }
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
       auth: { persistSession: false },
       global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
@@ -142,6 +169,70 @@ Deno.serve(async request => {
       return accessToken(connection.refresh_token);
     };
     const disconnected = () => reply({ error: "Google Calendar del titolare non è collegato." }, 503);
+    const verify = payload?.action === "verifyMeet" && user.id === OWNER_ID;
+    if (payload?.action === "meet" || verify) {
+      const operator = verify ? payload.setterId : user.id;
+      if (verify && (typeof operator !== "string" || !UUID.test(operator))) return reply({ error: "Verifica non valida." }, 400);
+      const lead = payload.contactId;
+      if (typeof lead !== "string" || !UUID.test(lead) || !Number.isFinite(startMs)) {
+        return reply({ error: "Discovery non valida." }, 400);
+      }
+      // Only the owner can verify a different operator. Always derive the event ID from the current assignment.
+      const unavailable = () => reply({ error: "Discovery non disponibile. Aggiorna la scheda." }, 409);
+      const checks = await Promise.all([
+        admin.from("setter_assignments").select("discovery_task_id").eq("client_id", CLIENT_ID)
+          .eq("lead_id", lead).eq("setter_id", operator).eq("seller_id", OWNER_ID).eq("state", "booked").maybeSingle(),
+        admin.from("profiles").select("id").eq("id", operator).eq("client_id", CLIENT_ID).eq("role", "setter").maybeSingle(),
+        admin.from("setting_pipeline_picks").select("lead_id").eq("lead_id", lead)
+          .eq("owner_id", OWNER_ID).eq("client_id", CLIENT_ID).maybeSingle(),
+        admin.from("leads").select("id").eq("id", lead).eq("client_id", CLIENT_ID)
+          .neq("pipeline_id", "c5038ac8-5431-47a2-920b-9271dd06593e").maybeSingle(),
+      ]);
+      if (checks.some(check => check.error || !check.data)) return unavailable();
+      const taskId = checks[0].data?.discovery_task_id;
+      if (!taskId || !UUID.test(taskId)) return unavailable();
+      const { data: task, error } = await admin.from("sales_tasks")
+        .select("google_event_id,due_at,duration_minutes,appointment_status,completed_at")
+        .eq("id", taskId).eq("client_id", CLIENT_ID).eq("lead_id", lead)
+        .eq("setter_id", operator).eq("appointment_type", "discovery").maybeSingle();
+      if (error || !task || task.completed_at || !["scheduled", "rescheduled"].includes(task.appointment_status)
+        || Date.parse(task.due_at) !== startMs) return unavailable();
+      const endMs = startMs + (task.duration_minutes || 30) * 60_000;
+      if (!(endMs > Date.now())) return unavailable();
+      const eventId = task.google_event_id;
+      const key = taskId.replaceAll("-", "");
+      if (eventId !== key && eventId !== "epd" + key) return reply({ meetUrl: null });
+      const token = await ownerToken(OWNER_ID);
+      if (!token) return disconnected();
+      const fields = "id,status,organizer(email),start(dateTime),end(dateTime),extendedProperties(shared),attendeesOmitted,attendees(email,organizer),hangoutLink,conferenceData(entryPoints(entryPointType,uri),createRequest(status(statusCode)))";
+      const result = await calendarFetch(token, EVENTS + "/" + eventId + "?fields=" + encodeURIComponent(fields));
+      if (result.status === 404 || result.status === 410) return unavailable();
+      if (!result.ok) throw new Error(calendarError);
+      const event = await result.json();
+      if (!matchesBooking(event, eventId, task.due_at, new Date(endMs).toISOString())) return unavailable();
+      const status = event.conferenceData?.createRequest?.status?.statusCode;
+      if (status === "pending") return reply({ meetUrl: null, pending: true });
+      const link = status === "failure" ? null : meetLink(event);
+      if (!link) return reply({ meetUrl: null });
+      if (event.attendeesOmitted || event.attendees?.some((guest: { email?: string; organizer?: boolean }) =>
+        !guest.organizer || guest.email?.toLowerCase() !== CALENDAR)) {
+        return reply({ error: "Copia bloccata. Chiedi a Ettore di verificare gli invitati su Google Calendar." }, 409);
+      }
+      if (!await requireAdmission(token, link).catch(() => false)) {
+        if (verify) return reply({ error: "Copia bloccata. Verifica che Google Meet API sia attiva nel progetto del CRM e che Google abbia concesso il permesso di gestire le riunioni." }, 409);
+        return reply({ error: "Copia bloccata. Ettore deve verificare il collegamento a Google Meet e l’accesso con approvazione." }, 409);
+      }
+      return reply(verify ? { protected: true } : { meetUrl: link });
+    }
+    if ((!booking && !listing && payload?.action !== "availability") ||
+      typeof payload.contactId !== "string" || !UUID.test(payload.contactId) ||
+      typeof payload.databaseContact !== "boolean" ||
+      ((listing || day !== undefined) && (payload.databaseContact || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day))) ||
+      (!listing && (!Number.isFinite(startMs) || startMs <= Date.now())) ||
+      (booking && (!UUID.test(payload.requestId ?? "") || typeof payload.recordCall !== "boolean" ||
+        typeof payload.note !== "string" || payload.note.length > 3000))) {
+      return reply({ error: "Dati della Discovery non validi." }, 400);
+    }
     if (listing) {
       const { data, error } = await readDay(null);
       if (error) return reply({ error: error.code === "P0001" ? error.message : calendarError }, 409);
