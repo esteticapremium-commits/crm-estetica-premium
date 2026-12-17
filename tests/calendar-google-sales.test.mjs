@@ -346,3 +346,17 @@ test("Google PATCH cambia solo l’orario della stessa istanza e rifiuta modific
   await assert.rejects(api.moveGoogleSaleEvent(event.id,external.starts_at,next,"other|"));
   assert.equal(writes.length,1);
 });
+
+test("Giovanni vede tipo ed esito anche sulle chiamate da 30 minuti e in agenda", () => {
+  for (const compact of [true,false]) {
+    for (const [observerType,badge,state] of [["Discovery","Prenotata"],["Demo","No-show","absent"],["Setting","Svolta","held"]]) {
+      const html = renderToStaticMarkup(createElement(EventButton, {compact,event:{
+        at:"2026-12-14T10:30:00Z", title:"Centro", kind:"crm", subtitle:observerType+" · "+badge,
+        observerType, badge, state,
+      }}));
+      assert.ok(html.includes('class="observer-result">'+observerType+' · '+badge+'</span>'));
+      assert.match(html, /<b>Centro<\/b>/);
+      assert.doesNotMatch(html, /Fathom|Modifica|Elimina/);
+    }
+  }
+});

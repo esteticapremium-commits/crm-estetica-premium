@@ -16,7 +16,7 @@ type Board = {
     created_at: string;
   }[];
 };
-type Slot = Pick<DisplayEvent, "at" | "endAt" | "title" | "allDay"> & { type?: string };
+type Slot = Pick<DisplayEvent, "at" | "endAt" | "title" | "allDay" | "state" | "badge"> & { type?: string; detail?: string };
 type Schedule = { events: Slot[]; googleAvailable: boolean };
 type View = "pipeline" | "calendar";
 
@@ -142,7 +142,12 @@ function Workspace(
         const result = await read(credentials, tab, start);
         if (!active) return;
         if (!result) return exit.current("Accesso revocato o non più valido.");
-        if (tab === "calendar") setSchedule(result);
+        if (tab === "calendar") {
+          setSchedule(result);
+          setSelected(prev => prev && (result as Schedule).events.find(
+            slot => slot.at === prev.at && slot.title === prev.title && slot.endAt === prev.endAt
+          ));
+        }
         else setBoard(result);
         setError("");
       } catch {
@@ -174,7 +179,9 @@ function Workspace(
     ...slot,
     id: String(i),
     kind: slot.type ? "crm" : "owner",
-    subtitle: slot.type || "Calendario di Ettore",
+    observerType: slot.badge ? slot.type : undefined,
+    subtitle: [slot.type || "Calendario di Ettore", slot.badge, slot.detail].filter(Boolean).join(" · "),
+    skipAsNext: Boolean(slot.state && slot.state !== "moved"),
     onOpen: () => setSelected(slot),
   }));
   return (
@@ -273,7 +280,10 @@ function Workspace(
                   onClick={(e) => e.stopPropagation()}
                 >
                   <h2>{selected.title}</h2>
-                  <p>{selected.type || "Calendario di Ettore"}</p>
+                  <p><strong>{selected.type || "Calendario di Ettore"}</strong>
+                    {selected.badge && " · " + selected.badge}
+                    {selected.detail && " · " + selected.detail}
+                  </p>
                   <p>
                     {selected.allDay
                       ? titleDate(selected.at) + " · Tutto il giorno"

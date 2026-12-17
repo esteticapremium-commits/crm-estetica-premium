@@ -80,10 +80,12 @@ async function board() {
   return { stages, leads };
 }
 
-type Slot = { title: string; at: string; endAt: string; allDay: boolean; type?: string };
+type Slot = { title: string; at: string; endAt: string; allDay: boolean; type?: string; state?: string; badge?: string; detail?: string };
 type GoogleItem = {
   id: string;
   summary?: string;
+  iCalUID?: string;
+  originalStartTime?: { dateTime?: string; date?: string };
   visibility?: string;
   status?: string;
   start?: { dateTime?: string; date?: string };
@@ -94,11 +96,55 @@ type Task = {
   due_at: string;
   duration_minutes: number | null;
   appointment_type: string | null;
+  confirmation_for: string | null;
+  appointment_status: string | null;
+  appointment_outcome: string | null;
+  completed_at: string | null;
   google_event_id: string | null;
   lead_id: string | null;
   leads: { pipeline_id: string } | null;
 };
-function calendarEntries(tasks: Task[], items: GoogleItem[]): Slot[] {
+type Sale = Pick<Task, "appointment_type" | "lead_id" | "leads"> & {
+  google_key: string;
+  google_event_id: string;
+  starts_at: string;
+  outcome: string;
+  early_no_show: boolean;
+};
+
+// Project only predefined labels. Do not copy records or infer attendance from elapsed time.
+function labels(type: string | null, outcome: string | null, status: string | null, at: string, endAt: string) {
+  const name = new Map([
+    ["setting", "Setting"], ["discovery", "Discovery"], ["demo", "Demo"],
+    ["confirmation", "Conferma"], ["follow_up", "Follow-up"],
+  ]).get(type || "");
+  if (!name) return { type: "Promemoria" };
+  const show = (badge: string, state?: string, detail?: string) => ({ type: name, badge, state, detail });
+  if (status === "cancelled") return show("Disdetta", "cancelled");
+  if (status === "no_show" || outcome === "no_answer" || outcome === "no_show") {
+    return show(type === "setting" ? "Non risponde" : "No-show", "absent");
+  }
+  if (outcome === "rescheduled") return show("Riprogrammata", "moved");
+  switch (outcome) {
+    case "won": return show("Svolta", "won", "Vendita conclusa");
+    case "lost": return show("Svolta", "negative", "Offerta rifiutata");
+    case "not_interested": return show("Svolta", "negative", "Non interessato");
+    case "qualified": return show("Svolta", "held", "In target");
+    case "not_qualified": return show("Svolta", "negative", "Fuori target");
+    case "closing_booked": return show("Svolta", "held", "Demo prenotata");
+    case "follow_up": return show("Svolta", "held", "Da ricontattare");
+    case "answered": return show("Svolta", "held", "Ha risposto");
+    case "held": return show("Svolta", "held");
+  }
+  if (status === "held") return show("Svolta", "held");
+  const now = Date.now();
+  if (Date.parse(at) > now) return status === "rescheduled" ? show("Riprogrammata", "moved") : show("Prenotata");
+  return Date.parse(endAt) > now ? show("In corso") : show("Senza esito");
+}
+
+function calendarEntries(tasks: Task[], items: GoogleItem[], sales: Sale[]): Slot[] {
+  const byKey = new Map(sales.map(s => [s.google_key, s]));
+  const byId = new Map(sales.map(s => [s.google_event_id, s]));
   const external = new Map(items.map((item) => [item.id, item]));
   const slots: Slot[] = [];
   for (const task of tasks) {
@@ -114,19 +160,16 @@ function calendarEntries(tasks: Task[], items: GoogleItem[]): Slot[] {
       });
       continue;
     }
-    const label = task.appointment_type === "demo"
-      ? "Closing"
-      : task.appointment_type === "discovery"
-      ? "Discovery"
-      : task.appointment_type === "setting"
-      ? "Setting"
-      : "Promemoria";
+    const type = task.confirmation_for ? "confirmation" : task.appointment_type;
+    const disdetta = task.appointment_outcome === "no_show" && (type === "setting" || type === "discovery");
+    const status = disdetta ? "cancelled" : task.appointment_status || (task.completed_at ? "held" : null);
+    const endAt = new Date(Date.parse(task.due_at) + (task.duration_minutes || 30) * 60000).toISOString();
     slots.push({
       title: task.title,
       at: task.due_at,
-      endAt: new Date(Date.parse(task.due_at) + (task.duration_minutes || 30) * 60000).toISOString(),
+      endAt,
       allDay: false,
-      type: label,
+      ...labels(type, task.appointment_outcome, status, task.due_at, endAt),
     });
   }
   for (const item of external.values()) {
@@ -136,7 +179,15 @@ function calendarEntries(tasks: Task[], items: GoogleItem[]): Slot[] {
     const hidden = ["private", "confidential"].includes(item.visibility || "");
     const title = hidden ? "Occupato" : item.summary?.trim() || "Impegno";
     if (!hidden && slots.some((s) => s.title === title && Date.parse(s.at) === Date.parse(at))) continue;
-    slots.push({ title, at, endAt, allDay: !!item.start?.date });
+    const occurrence = item.originalStartTime?.dateTime || item.originalStartTime?.date || "";
+    const sale = byKey.get((item.iCalUID || item.id) + "|" + occurrence) || byId.get(item.id);
+    const visible = !hidden && sale && sale.outcome !== "excluded" &&
+      (!sale.lead_id || sale.leads?.pipeline_id === PIPELINE) && Date.parse(sale.starts_at) === Date.parse(at);
+    const status = sale?.outcome === "no_show" && sale.early_no_show ? "cancelled" : null;
+    slots.push({
+      title, at, endAt, allDay: !!item.start?.date,
+      ...(visible ? labels(sale.appointment_type, sale.outcome, status, at, endAt) : {}),
+    });
   }
   return slots.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
@@ -166,7 +217,7 @@ async function google(from: string, to: string): Promise<GoogleItem[]> {
     singleEvents: "true",
     showDeleted: "false",
     maxResults: "250",
-    fields: "nextPageToken,items(id,summary,visibility,status,start(date,dateTime),end(date,dateTime))",
+    fields: "nextPageToken,items(id,iCalUID,originalStartTime(date,dateTime),summary,visibility,status,start(date,dateTime),end(date,dateTime))",
   });
   const all: GoogleItem[] = [];
   for (let i = 0; i < 8; i++) {
@@ -197,22 +248,33 @@ function midnight(day: string) {
 async function calendar(day: string) {
   if (!/^20\d\d-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day))) return reply({}, 400);
   const from = midnight(day), to = midnight(new Date(Date.parse(day) + 7 * DAY).toISOString().slice(0, 10));
-  const [tasks, items] = await Promise.all([
+  const [tasks, items, sales] = await Promise.all([
     rows<Task>(
       "sales_tasks",
-      "title,due_at,duration_minutes,appointment_type,google_event_id,lead_id,leads(pipeline_id)",
+      "title,due_at,duration_minutes,appointment_type,appointment_status,appointment_outcome,confirmation_for,completed_at,google_event_id,lead_id,leads(pipeline_id)",
       {
         client_id: "eq." + CLIENT,
         and: "(due_at.gte." + from + ",due_at.lt." + to +
-          ",or(appointment_status.is.null,appointment_status.neq.cancelled),or(appointment_type.not.is.null,completed_at.is.null))",
+          ",or(appointment_status.is.null,appointment_status.neq.cancelled),or(appointment_type.not.is.null,confirmation_for.not.is.null,completed_at.is.null))",
         or: "(appointment_host.eq.Titolare,and(appointment_host.is.null,assigned_to.eq.Titolare))",
         order: "due_at,id",
       },
       true,
     ),
     google(from, to).catch(() => null),
+    rows<Sale>(
+      "google_sales_appointments",
+      "google_key,google_event_id,starts_at,appointment_type,outcome,early_no_show,lead_id,leads(pipeline_id)",
+      {
+        client_id: "eq." + CLIENT,
+        owner_id: "eq." + OWNER,
+        and: "(starts_at.gte." + from + ",starts_at.lt." + to + ")",
+        order: "starts_at,id",
+      },
+      true,
+    ),
   ]);
-  return reply({ events: calendarEntries(tasks, items || []), googleAvailable: items !== null });
+  return reply({ events: calendarEntries(tasks, items || [], sales), googleAvailable: items !== null });
 }
 
 export async function observe(req: Request) {

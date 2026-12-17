@@ -15,3 +15,9 @@
   .observer-bar nav button { flex:1; }
   .observer-tools input { width:100%; font-size:16px; }
 }
+
+.observer-shell .schedule-event .observer-result {
+  color:var(--result-ink, var(--ep-brand)); font-weight:750;
+  font-size:11px; line-height:15px; white-space:nowrap; letter-spacing:-.15px;
+}
+.observer-shell .schedule-event.compact .observer-result { font-size:10px; }
