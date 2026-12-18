@@ -34,8 +34,8 @@ export function AppointmentFacts({ at, minutes, status, assigned, host, lead, no
   </>;
 }
 
-export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes }: {
-  event: GoogleEvent; sale: GoogleSale; lead?: Lead; loading: boolean; showNotes?: boolean;
+export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes, status }: {
+  event: GoogleEvent; sale: GoogleSale; status?: string; lead?: Lead; loading: boolean; showNotes?: boolean;
 }) {
   const info = googleAppointment(event, sale);
   const { center, phone, email, meet } = bookingFields(event);
@@ -43,7 +43,7 @@ export function GoogleAppointmentFacts({ event, sale, lead, loading, showNotes }
   const booking = [event.summary !== info.title && event.summary, center !== info.title && center !== lead?.name && center,
     differentPhone && phone, email !== lead?.email && email].filter(Boolean);
   return <>
-    <AppointmentFacts at={info.at} minutes={info.minutes} status={info.status || "Da verificare"} assigned={sale.assigned_to}
+    <AppointmentFacts at={info.at} minutes={info.minutes} status={status || info.status || "Da verificare"} assigned={sale.assigned_to}
       host={event.organizer?.displayName || event.organizer?.email}
       lead={lead} note={info.note} showNotes={showNotes} />
     {!lead && <div className="calendar-fact-full"><dt>Lead</dt><dd>{!sale.lead_id ? "Nessun lead collegato"

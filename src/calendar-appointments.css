@@ -489,3 +489,13 @@
   text-underline-offset: 3px;
   padding-block: 4px;
 }
+
+.calendar-page .calendar-moved-time {
+  flex: none;
+  color: var(--result-ink);
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 12px;
+}
+.theme-premium .calendar-page .schedule-event.compact[data-rebooked] { gap: 0; padding-block: 1px; }
+.theme-premium .calendar-page .schedule-event.compact[data-rebooked] b { -webkit-line-clamp: 1; }

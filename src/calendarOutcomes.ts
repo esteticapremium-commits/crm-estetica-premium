@@ -60,7 +60,7 @@ export function nextLeadStep(leadId: string, tasks: NextTask[], sales: GoogleSal
 
 export type BookingTask = Pick<SalesTask, "id" | "lead_id" | "appointment_type" | "appointment_status" |
   "appointment_outcome" | "audience" | "due_at" | "created_at" | "confirmation_for" | "google_event_id">;
-type BookingSource = { details?: { task_id?: string; source_outcome_key?: string; source_reply_id?: string } | null };
+export type BookingSource = { details?: { task_id?: string; source_outcome_key?: string; source_reply_id?: string } | null };
 
 export function canHaveBooking(task: BookingTask) {
   return (task.appointment_type === "setting" && task.appointment_outcome === "answered") ||

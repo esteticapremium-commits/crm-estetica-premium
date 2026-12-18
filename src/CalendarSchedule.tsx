@@ -12,6 +12,7 @@ export type DisplayEvent = {
   kind: "crm" | "google" | "owner";
   state?: CalendarState;
   badge?: string;
+  movedTo?: string;
   observerType?: string;
   recorded?: boolean;
   call?: ReturnType<typeof import("./fathomCalendar").callInfo>;
@@ -36,7 +37,7 @@ const signs: Record<CalendarState, string> = { won: "✓", held: "✓", negative
 export function EventButton({ event, compact = false }: { event: DisplayEvent; compact?: boolean }) {
   const time = event.allDay ? "Tutto il giorno" : timeFormat.format(new Date(event.at));
   return <button type="button" className={`schedule-event ${event.kind}${compact ? " compact" : ""}`}
-    data-state={event.state} onClick={event.onOpen} title={[event.title, event.subtitle, event.recorded && "Fathom"].filter(Boolean).join(" · ")} aria-label={`${time} · ${event.title} · ${event.subtitle}${event.recorded ? " · Fathom" : ""}`}>
+    data-state={event.state} data-rebooked={event.movedTo ? true : undefined} onClick={event.onOpen} title={[event.title, event.subtitle, event.recorded && "Fathom"].filter(Boolean).join(" · ")} aria-label={`${time} · ${event.title} · ${event.subtitle}${event.recorded ? " · Fathom" : ""}`}>
     <span className="calendar-time-row">
       <time dateTime={event.at}>{time}</time>
       {event.observerType ? <span className="observer-result">{event.observerType} · {event.badge}</span>
@@ -48,6 +49,7 @@ export function EventButton({ event, compact = false }: { event: DisplayEvent; c
     <b>{event.recorded && <svg className="fathom-play" aria-hidden="true" width="13" height="13" viewBox="0 0 16 16">
       <circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M6 4.5v7L12 8Z" fill="white"/>
     </svg>}{event.title}</b>
+    {event.movedTo && <span className="calendar-moved-time">{event.movedTo}</span>}
     {!compact && event.observerType && event.subtitle.split(" · ")[2] && <small>{event.subtitle.split(" · ")[2]}</small>}
     {!compact && !event.observerType && <small>{event.badge ? event.subtitle.split(" · ")[0] : event.subtitle}</small>}
   </button>;
@@ -95,7 +97,7 @@ export default function CalendarSchedule({ days, events, onCreate, view, onViewC
       return { ...event, start, end: Math.min(1440, Math.max(start + 30, end)) };
     }));
     const lanes = Math.max(1, ...placed.map(event => event.columns));
-    const badgeWidth = placed.map(event => event.observerType ? 206 * event.columns : (event.badge?.split(" · ")[0].length || 0) > 16 ? 174 * event.columns : 0);
+    const badgeWidth = placed.map(event => event.observerType ? 206 * event.columns : event.movedTo ? 184 * event.columns : (event.badge?.split(" · ")[0].length || 0) > 16 ? 174 * event.columns : 0);
     return { day, date, dailyEvents, placed, lanes, minWidth: Math.max(152, lanes * 112, ...badgeWidth) };
   });
   const todaySchedule = week.find(day => day.day === today);

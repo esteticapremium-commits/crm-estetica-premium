@@ -360,3 +360,59 @@ test("Giovanni vede tipo ed esito anche sulle chiamate da 30 minuti e in agenda"
     }
   }
 });
+
+const { rebookedAppointments, rebookingCard } = fixture("calendarRebookings.ts", {
+  "./googleSales": core, "./dates": fixture("dates.ts"),
+});
+const missed = { ...demo, id: "original", due_at: "2026-12-17T15:00:00Z", created_at: "2026-12-15T12:15:00Z",
+  appointment_status: "no_show", appointment_outcome: "no_show" };
+const replacement = { ...demo, due_at: "2026-12-18T13:00:00Z", created_at: "2026-12-17T15:20:00Z" };
+const rebookingSource = { details: { task_id: replacement.id, source_outcome_key: "appointment:original:outcome" } };
+
+test("closing riprenotato: la vecchia card mostra il nuovo orario italiano anche in vista compatta", () => {
+  const links = rebookedAppointments([replacement, missed], [rebookingSource], []);
+  assert.deepEqual([...links], [[missed.id, replacement.due_at]]);
+  const card = rebookingCard(links.get(missed.id), "Closing");
+  for (const compact of [true, false]) {
+    const html = renderToStaticMarkup(createElement(EventButton, {compact,
+      event: {at: missed.due_at, title: "Centro Blu", kind: "crm", ...card}}));
+    assert.match(html, /data-state="moved"/);
+    assert.match(html, />Riprogrammato</);
+    assert.match(html, />18\/12 alle 14:00</);
+    assert.doesNotMatch(html, /No-show/);
+  }
+  assert.equal(crmResult(missed).label, "No-show");
+  assert.equal(crmResult(replacement).label, "Da svolgere");
+});
+
+test("disdette e tentativi ripetuti seguono l’ultima data, anche fuori settimana", () => {
+  for (const appointment_type of ["setting", "discovery", "demo"]) {
+    const first = {...missed, appointment_type};
+    const second = {...replacement, appointment_type, appointment_status:"no_show", appointment_outcome:"no_answer"};
+    const last = {...demo, appointment_type, id:"final"};
+    const links = rebookedAppointments([second, last, first], [rebookingSource], []);
+    assert.equal(links.get(first.id), last.due_at);
+    assert.equal(links.get(second.id), last.due_at);
+    assert.equal(links.has(last.id), false);
+  }
+});
+
+test("nessun rinvio per appuntamenti indipendenti, conferme o prenotazioni annullate", () => {
+  for (const patch of [{lead_id:"two"}, {appointment_type:"discovery"}, {audience:"client"},
+    {appointment_status:"cancelled"}, {confirmation_for:"original"}, {created_at:missed.created_at}]) {
+    assert.equal(rebookedAppointments([missed, {...replacement, ...patch}], [], []).size, 0);
+  }
+  assert.equal(rebookedAppointments([missed, replacement], [demoSource], []).size, 0);
+  assert.equal(rebookedAppointments([missed, replacement], [{details:{task_id:"demo",source_reply_id:"reply"}}], []).size, 0);
+  assert.equal(rebookedAppointments([missed, replacement], [], []).get(missed.id), replacement.due_at);
+  assert.equal(rebookedAppointments([missed, {...replacement,created_at:missed.created_at}], [rebookingSource], []).get(missed.id), replacement.due_at);
+});
+
+test("una vendita Google può essere riprenotata sul CRM e viceversa, senza contare copie", () => {
+  const original = {...sale, id:"g", appointment_type:"demo", starts_at:missed.due_at, outcome:"no_show"};
+  const next = {...sale, id:"g2", appointment_type:"demo", starts_at:replacement.due_at, booked_at:replacement.created_at};
+  assert.equal(rebookedAppointments([replacement], [], [original]).get("g"), replacement.due_at);
+  assert.equal(rebookedAppointments([missed], [], [next]).get(missed.id), replacement.due_at);
+  assert.equal(rebookedAppointments([{...missed,google_event_id:next.google_event_id}], [], [next]).size, 0);
+  assert.equal(rebookedAppointments([], [], [{...original,outcome:"rescheduled",next_action_at:replacement.due_at}]).get("g"), replacement.due_at);
+});
