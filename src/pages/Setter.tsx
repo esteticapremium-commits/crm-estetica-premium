@@ -1,6 +1,6 @@
 import { canWithdrawSetting, matchesOperatorAssignment, type SettingEntry } from "../settingSelection";
 import SetterAgenda from "./SetterAgenda";
-import { canCopyMeet, bookedDiscoveries, canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
+import { canCopyMeet, bookedDiscoveries, canRebookDiscovery, canScheduleDiscovery, canConfirmDiscovery, romeAppointmentTime, quickDays } from "../settingDiscovery";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable,
   useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -30,7 +30,7 @@ type SetterLead = {
   lead_id: string; name: string | null; phone: string | null; email: string | null; source: string | null;
   setter_id: string; setter_name: string; seller_name: string; state: SetterStage;
   last_outcome: Outcome | null; callback_at: string | null; note: string | null;
-  discovery_at: string | null; discovery_status: string | null;
+  discovery_at: string | null; discovery_status: string | null; can_rebook?: boolean;
 };
 type SetterTotals = { contacts: number; answered: number; booked: number; held: number };
 type Workspace = { queue: SetterLead[]; totals: SetterTotals };
@@ -284,7 +284,7 @@ export default function Setter({ clientId, admin, monitorId, entries, withdrawin
     return <SetterCard key={lead.lead_id} lead={lead} admin={admin} now={now} onWithdraw={withdrawAction(lead)}
       onMove={!admin && lead.state !== "booked" && !moving ? () => setPickId(lead.lead_id) : undefined}
       draggable={draggable && lead.state !== "booked" && !moving} onOpen={() => openLead(lead.lead_id)}
-      onBook={!admin && canScheduleDiscovery(lead.state) ? () => openLead(lead.lead_id, "book") : undefined} />;
+      onBook={!admin && (canScheduleDiscovery(lead.state) || canRebookDiscovery(lead)) ? () => openLead(lead.lead_id, "book") : undefined} />;
   }
 
   const metrics = (
@@ -405,7 +405,7 @@ export default function Setter({ clientId, admin, monitorId, entries, withdrawin
         setInitialAction("");
         if (bookedAt) {
           setWorkspace(current => current && { ...current, queue: current.queue.map(item => item.lead_id !== activeLead.lead_id
-            ? item : { ...item, state: "booked", discovery_at: bookedAt, callback_at: null, discovery_status: "scheduled" }) });
+            ? item : { ...item, state: "booked", discovery_at: bookedAt, callback_at: null, discovery_status: "scheduled", can_rebook: false }) });
         } else {
           const next = navigation.slice(index + 1).find(id => {
             const item = workspace?.queue.find(row => row.lead_id === id);
@@ -504,7 +504,7 @@ function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook, onWit
     }}>
     <PipelineContact lead={lead} readOnly={admin} onCall={onOpen}/>
     {(lead.discovery_at || lead.callback_at || lead.last_outcome) && <div className="card-next-step">
-      {lead.discovery_at && <div className="card-step-line held"><b>Discovery · Prenotata</b><span>{romeStamp(lead.discovery_at)} · {lead.seller_name}</span></div>}
+      {lead.discovery_at && <div className={"card-step-line " + (lead.discovery_status === "no_show" ? "missed" : "held")}><b>Discovery · {lead.discovery_status === "no_show" ? "Non svolta" : lead.discovery_status === "held" ? "Svolta" : "Prenotata"}</b><span>{romeStamp(lead.discovery_at)} · {lead.seller_name}</span></div>}
       {lead.callback_at && <div className={"card-step-line" + (Date.parse(lead.callback_at) < now ? " awaiting" : "")}>
         <b>Da richiamare</b><span>{romeStamp(lead.callback_at)}</span></div>}
       {!lead.discovery_at && lead.last_outcome && <div className={"card-step-line " + (lead.last_outcome === "answered" ? "held" : "missed")}>
@@ -528,8 +528,8 @@ function SetterCard({ lead, admin, now, draggable, onOpen, onMove, onBook, onWit
         </svg>}Sposta
       </button>}
       {onBook && <button {...stopDrag} className="btn small setter-card-book" type="button" aria-haspopup="dialog"
-        aria-label={`Prenota discovery con ${lead.name || lead.phone || "questo lead"}`}
-        onClick={e => {e.stopPropagation(); onBook();}}><CalendarIcon/> Prenota discovery</button>}
+        aria-label={`${canRebookDiscovery(lead) ? "Riprenota" : "Prenota"} discovery con ${lead.name || lead.phone || "questo lead"}`}
+        onClick={e => {e.stopPropagation(); onBook();}}><CalendarIcon/> {canRebookDiscovery(lead) ? "Riprenota discovery" : "Prenota discovery"}</button>}
     </div>}
   </div>;
 }
@@ -565,7 +565,8 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
   const schedule = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const request = useRef<string>();
-  const canBook = workAllowed && canScheduleDiscovery(lead.state);
+  const rebooking = !admin && canRebookDiscovery(lead);
+  const canBook = rebooking || (workAllowed && canScheduleDiscovery(lead.state));
   const isBooking = canBook && action === "book";
   const needsCallbackTime = showCallback && (action === "answered" || action === "no_answer");
   const timeRequired = isBooking || needsCallbackTime;
@@ -574,7 +575,7 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
   const slot = currentDay?.slots.includes(clock) ? { time, status: "free" as const } : undefined;
   const timeMs = romeAppointmentTime(time);
   const validFutureTime = timeMs > Date.now();
-  const readyToSave = action === "book" ? canBook && canConfirmDiscovery(lead.state, time, slot)
+  const readyToSave = action === "book" ? canBook && canConfirmDiscovery(lead, time, slot)
     : Boolean(action) && (!timeRequired || validFutureTime);
 
   function changeBookingTime(value: string) {
@@ -616,8 +617,8 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
   }
 
   async function submit() {
-    if (!workAllowed || !action || savingNote || unsavedNote || pending.current) return;
-    if (action === "book" && (!canBook || !canConfirmDiscovery(lead.state, time, slot))) {
+    if ((!workAllowed && !isBooking) || !action || savingNote || unsavedNote || pending.current) return;
+    if (action === "book" && (!canBook || !canConfirmDiscovery(lead, time, slot))) {
       return setError("Scegli un orario futuro e attendi la conferma della disponibilità.");
     }
     if (isBooking && !time) return setError("Scegli data e ora della Discovery.");
@@ -632,7 +633,7 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
       if (isBooking) {
         const result = await setterCalendarRequest({
           action: "book", day, contactId: lead.lead_id, databaseContact: Boolean(lead.database_contact),
-          requestId: request.current, start: scheduledAt, note: bookingNote.trim(), recordCall: !skipCall,
+          requestId: request.current, start: scheduledAt, note: bookingNote.trim(), recordCall: !rebooking && !skipCall,
         });
         if (!result.booked) throw new Error("Prenotazione da verificare. Riprova sullo stesso orario.");
       } else {
@@ -655,7 +656,7 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
   const locked = busy || savingNote || unsavedNote;
   function leave(next: () => void) {
     if (locked) return;
-    if (workAllowed && (time || bookingNote.trim()) && !window.confirm("Scartare i dati non salvati?")) return;
+    if ((workAllowed || isBooking) && (time || bookingNote.trim()) && !window.confirm("Scartare i dati non salvati?")) return;
     next();
   }
 
@@ -686,7 +687,7 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
             <b>Appuntamenti del lead</b>
             {!lead.discovery_at && !lead.callback_at && !isBooking && <p>Nessun appuntamento da svolgere.</p>}
             {lead.discovery_at && <div className="lead-appointment-overview-row">
-              <span><strong>Discovery</strong><small>{romeStamp(lead.discovery_at)} · {lead.seller_name}</small></span>
+              <span><strong>Discovery{lead.discovery_status === "no_show" && " · Non svolta"}</strong><small>{romeStamp(lead.discovery_at)} · {lead.seller_name}</small></span>
             </div>}
             {!admin && lead.discovery_at && canCopyMeet(lead) &&
               <SetterMeet key={Date.parse(lead.discovery_at)} id={lead.lead_id} start={Date.parse(lead.discovery_at)} />}
@@ -694,17 +695,18 @@ function SetterLeadDialog({ clientId, lead, admin, onWithdraw, feedback, initial
               <span><strong>Da richiamare</strong><small>{romeStamp(lead.callback_at)} · {lead.setter_name}</small></span>
             </div>}
             {canBook && !isBooking && <div className="lead-appointment-actions lead-appointment-new">
-              <button type="button" className="btn small" disabled={busy} onClick={() => choose("book")}>Prenota discovery</button>
+              <button type="button" className="btn small" disabled={busy} onClick={() => choose("book")}>{rebooking ? "Riprenota discovery" : "Prenota discovery"}</button>
             </div>}
             {isBooking && <div ref={schedule}>
+              {rebooking && <p className="muted">Scegli un nuovo orario con Ettore. L’esito precedente resta nello storico.</p>}
               <LeadBookingForm type="discovery" due={time} note={bookingNote} busy={busy} revealPanel
                 onDue={changeBookingTime} onNote={setBookingNote} noteLimit={3000}
                 canConfirm={readyToSave && !locked} onCancel={() => choose("")} onConfirm={() => void submit()}
                 timeChoices={<DiscoveryTimes day={day} clock={clock} availability={currentDay} busy={busy}
                   onTime={changeBookingTime} onRefresh={() => {setError(""); refreshSlots();}} />}
                 status={error && <p className="notice err" role="alert">{error}</p>}>
-                <label className="setter-callback-option"><input type="checkbox" checked={skipCall} disabled={busy}
-                  onChange={event => setSkipCall(event.target.checked)} /> Chiamata già registrata o appuntamento via messaggio</label>
+                {!rebooking && <label className="setter-callback-option"><input type="checkbox" checked={skipCall} disabled={busy}
+                  onChange={event => setSkipCall(event.target.checked)} /> Chiamata già registrata o appuntamento via messaggio</label>}
               </LeadBookingForm>
             </div>}
           </div>

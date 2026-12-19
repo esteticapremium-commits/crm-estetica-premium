@@ -35,3 +35,19 @@ test("Conferma solo l'orario verificato, libero e futuro di un lead lavorabile",
     assert.equal(api.canConfirmDiscovery(state,time,free,now),false);
   }
 });
+
+test("Solo la discovery non svolta autorizzata può essere riprenotata su uno slot libero", () => {
+  const now = Date.parse("2026-12-19T13:00Z");
+  const lead = { state:"booked", discovery_status:"no_show", can_rebook:true, discovery_at:"2026-12-18T12:00Z" };
+  const time = "2026-12-24T09:00";
+  const slot = {time, status:"free"};
+  assert.equal(api.canConfirmDiscovery(lead,time,slot,now),true);
+  assert.equal(api.canConfirmDiscovery(lead,time,{time,status:"occupied"},now),false);
+  assert.equal(api.canConfirmDiscovery(lead,time,slot,Date.parse("2026-12-24T08:01Z")),false);
+  assert.equal(api.canCopyMeet(lead,now),false);
+  for (const change of [{can_rebook:false},{can_rebook:undefined},{discovery_at:null},{state:"not_interested"},
+    ...["scheduled","rescheduled","held","cancelled"].map(discovery_status=>({discovery_status}))]) {
+    assert.equal(api.canConfirmDiscovery({...lead,...change},time,slot,now),false);
+  }
+  assert.equal(api.canCopyMeet({...lead,discovery_status:"scheduled", discovery_at:"2026-12-24T08:00Z"},now),true);
+});

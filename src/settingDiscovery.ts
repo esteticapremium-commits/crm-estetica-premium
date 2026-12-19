@@ -26,15 +26,22 @@ export function romeAppointmentTime(value: string) {
 
 export type SlotStatus = "checking" | "free" | "occupied" | "error";
 
-export function canConfirmDiscovery(state: SetterStage, value: string,
+export function canRebookDiscovery(lead: DiscoveryLead) {
+  return lead.state === "booked" && lead.discovery_status === "no_show"
+    && lead.can_rebook === true && !!lead.discovery_at;
+}
+
+export function canConfirmDiscovery(lead: SetterStage | DiscoveryLead, value: string,
   slot: { time: string; status: SlotStatus } | undefined, now = Date.now()) {
-  return canScheduleDiscovery(state) && slot?.time === value && slot.status === "free"
+  const allowed = typeof lead === "string" ? canScheduleDiscovery(lead)
+    : canScheduleDiscovery(lead.state) || canRebookDiscovery(lead);
+  return allowed && slot?.time === value && slot.status === "free"
     && romeAppointmentTime(value) > now;
 }
 
 type DiscoveryLead = {
   lead_id: string; name: string | null; state: SetterStage;
-  discovery_at: string | null; discovery_status: string | null;
+  discovery_at: string | null; discovery_status: string | null; can_rebook?: boolean;
 };
 
 export function bookedDiscoveries<T extends DiscoveryLead>(queue: T[]) {

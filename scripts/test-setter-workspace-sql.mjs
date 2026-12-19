@@ -300,6 +300,52 @@ try {
   assert.equal(await scalar("select state from public.setter_assignments where lead_id=$1",[movable]),"new");
   assert.equal(await scalar("select count(*)::int from public.lead_activities"),callsBefore);
   assert.equal(await scalar("select has_function_privilege('anon','public.move_setter_contact(uuid,uuid,boolean,text,text)','execute')"),false);
+  // The same calendar reservation path handles first bookings and no-show retries.
+  await db.exec(`
+    alter table public.leads add column created_at timestamptz default now(), add column do_not_contact boolean default false;
+    alter table public.sales_tasks add column confirmation_for uuid;
+  `);
+  for (const migrationName of ["setter_commercial_owner","setting_pipeline","setting_board","setter_discovery_day",
+    "setter_discovery_rebooking","setter_discovery_rebooking"]) {
+    await db.exec(readFileSync("supabase/upgrade_"+migrationName+".sql","utf8"));
+  }
+  await db.query("update public.setter_assignments set seller_id=$1 where lead_id=$2",[leader,movable]);
+  await db.query("insert into public.setting_pipeline_picks(lead_id,client_id,owner_id) values($1,$2,$3)",[movable,client,leader]);
+  await actor(setter);
+  const retryBoard = () => scalar("select public.setting_board_workspace($1,$2,$3,$3)",[client,setter,day]);
+  const freeDay = () => scalar("select public.setter_discovery_day($1,$2,current_date+5,null)",[setter,movable]);
+  const slot = new Date(Date.parse((await freeDay()).opens)+3600000).toISOString();
+  const nextSlot = new Date(Date.parse(slot)+3600000).toISOString();
+  const markPending = r => db.query("update public.setter_calendar_reservations set event_pending=true where id=$1",[r.request_id]);
+  const firstSlot = await reserve(setter,movable,slot,id(81),false);
+  await markPending(firstSlot);
+  assert.deepEqual(await finish(firstSlot),{booked:true});
+  await assert.rejects(freeDay,/non disponibile/);
+  assert.equal((await retryBoard()).queue[0].can_rebook,false);
+  await db.query("update public.sales_tasks set due_at=$1,appointment_status='no_show',appointment_outcome='no_answer',completed_at=now() where id=$2",[past,id(81)]);
+  await db.query("insert into public.lead_activities(client_id,lead_id,event_key,event_type,outcome,occurred_at) values($1,$2,$3,'discovery_call','no_answer',now())",[client,movable,"appointment:"+id(81)+":outcome"]);
+  const missedBoard = await retryBoard();
+  assert.equal(missedBoard.queue[0].can_rebook,true);
+  assert.equal(await scalar("select has_function_privilege('authenticated','public.setter_can_rebook(uuid,uuid)','execute')"),false);
+  await assert.rejects(() => reserve(otherSetter,movable,nextSlot,id(82),false), /Lead non accessibile/);
+  await freeDay();
+  const retry = await reserve(setter,movable,nextSlot,id(82),false);
+  await markPending(retry);
+  await db.query("insert into public.sales_tasks(id,client_id,lead_id,due_at,appointment_type,appointment_status) values($1,$2,$3,$4,'discovery','scheduled')",[id(83),client,movable,slot]);
+  assert.equal((await retryBoard()).queue[0].can_rebook,false);
+  assert.ok((await finish(retry)).rejected);
+  await db.query("update public.sales_tasks set appointment_status='cancelled' where id=$1",[id(83)]);
+  assert.deepEqual(await finish(retry),{booked:true});
+  assert.deepEqual(await reserve(setter,movable,nextSlot,id(82),false),{booked:true});
+  await assert.rejects(() => reserve(setter,movable,slot,id(84),false),/non è disponibile/);
+  const doneBoard = await retryBoard();
+  assert.equal(doneBoard.queue[0].can_rebook,false);
+  assert.equal(doneBoard.totals.contacts,missedBoard.totals.contacts);
+  assert.equal(doneBoard.totals.booked,missedBoard.totals.booked+1);
+  assert.equal(await scalar("select appointment_status from public.sales_tasks where id=$1",[id(81)]),"no_show");
+  assert.equal(await scalar("select discovery_task_id from public.setter_assignments where lead_id=$1",[movable]),id(82));
+  assert.equal(await scalar("select details->>'source_outcome_key' from public.lead_activities where event_key=$1",["appointment:"+id(82)+":booked"]),"appointment:"+id(81)+":outcome");
+  assert.equal(await scalar("select google_event_id from public.sales_tasks where id=$1 and setter_id=$2 and assigned_to='Titolare' and duration_minutes=30",[id(82),setter]),id(82).replaceAll("-",""));
   console.log("SQL OK: chiamata e prenotazione atomiche, retry, rebooking, KPI setter e ruoli isolati");
 } finally {
   await db.close();
